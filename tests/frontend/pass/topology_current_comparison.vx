@@ -1,0 +1,24 @@
+//===- topology_current_comparison.vx - Vx Compiler --------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: vxc %s --action print-ast 2>&1 | FileCheck %s
+// Test: Topology::Current resolves to the active topology at point of use.
+// Uses print-ast since topology comparison codegen is not yet implemented.
+
+fn main() -> i32 {
+  // At top level, Topology::Current should be CPU
+  // CHECK-NOT: error
+  let is_cpu = Topology::Current == Topology::CPU;
+
+  spawn on(Topology::GPU) {
+    let is_gpu = Topology::Current == Topology::GPU;
+  }
+
+  return 0;
+}
+
+// CHECK: Function: main

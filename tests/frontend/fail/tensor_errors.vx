@@ -1,0 +1,41 @@
+//===- tensor_errors.vx - Vx Compiler ------------------------------*- Vx -*-===//
+// CHECK: E3001{{.*}}'t_host' is declared Tensor<f32, [?, ?]> but its initializer is bool
+// CHECK: Missing generic argument for Tensor initialization.
+// CHECK: Generic argument to Tensor must be a scalar type.
+// CHECK: E3047{{.*}}reshape cannot change the number of elements: Tensor<f32, [128, 128]> has 16384, the new shape has 256
+// CHECK: transpose permutation map must not contain duplicates
+// CHECK: Type mismatch in argument 1 for function 'requires_specific_layout'.
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: not vxc %s 2>&1 | FileCheck %s
+
+fn requires_specific_layout(t : Tensor<f32, [ 128, 256 ]>) -> i32 {
+  return 0;
+}
+
+fn main() -> i32 {
+  // 1. Invalid tensor init
+  let t_host : Tensor<f32, [?, ?]> = true;
+
+  // 2. Generic missing
+  let a = Tensor([10]);
+
+  // 3. Generic not scalar
+  let b = Tensor<Tensor<f32, [?, ?]>>([10]);
+
+  // 4. Invalid reshape
+  let c : Tensor<f32, [ 128, 128 ]> = 1.0;
+  let d = c.reshape([256]);
+
+  // 5. Invalid transpose
+  let e = c.transpose([ 0, 0 ]);
+
+  // 6. Layout mismatch
+  requires_specific_layout(c);
+
+  return 0;
+}

@@ -1,0 +1,14 @@
+//===- parser_struct_missing_comma.vx - Vx Compiler -------------------*- Vx
+//-*-===//
+// CHECK: Error[E1001] at {{.*}}parser_struct_missing_comma.vx:13:11: {{.*}}Expected '}'
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: not vxc %s 2>&1 | FileCheck %s
+
+struct Point {
+  x : i32 y : i32
+}

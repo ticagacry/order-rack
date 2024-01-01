@@ -1,0 +1,7 @@
+// RUN: not vxc %s 2>&1 | FileCheck %s
+// CHECK: Type mismatch in binary operation: i32 vs bool
+fn main() -> i32 {
+  let a : i32 = 1;
+  let b : bool = true;
+  return a + b;
+}

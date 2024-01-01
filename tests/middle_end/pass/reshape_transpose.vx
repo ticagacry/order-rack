@@ -1,0 +1,36 @@
+//===- reshape_transpose.vx - Vx Compiler ------------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s
+
+fn process_tensor(val : Tensor<f32, [ 128, 128 ]>)
+-> Tensor<f32, [ 4, 64, 64 ]> {
+  // 128 * 128 = 16384
+  // 2 * 64 * 2 * 64 = 16384
+  let temp = val.reshape([ 2, 64, 2, 64 ]);
+
+  // 0, 2, 1, 3 permutation is valid for 4-dimensional tensor
+  let permuted = temp.transpose([ 0, 2, 1, 3 ]);
+
+  let final_view = permuted.reshape([ 4, 64, 64 ]);
+  return final_view.clone();
+}
+
+// The tensor result travels through a buffer the caller allocated and passed as the first
+// parameter, so the function returns nothing. The transpose still needs a buffer of its own here:
+// what gets returned is a reshaped *view* of it, so the function returns a `.clone()` of it, written
+// straight into the caller's buffer.
+// CHECK: func.func @process_tensor(%[[RET:.*]]: memref<4x64x64xf32>, %arg1: memref<128x128xf32> {vx.owned}) {
+// CHECK: %reinterpret_cast = memref.reinterpret_cast %arg1 to offset: [0], sizes: [2, 64, 2, 64], strides: [8192, 128, 64, 1] : memref<128x128xf32> to memref<2x64x2x64xf32>
+// CHECK: %reinterpret_cast_0 = memref.reinterpret_cast %reinterpret_cast to offset: [0], sizes: [2, 2, 64, 64], strides: [8192, 64, 128, 1] : memref<2x64x2x64xf32> to memref<2x2x64x64xf32, strided<[8192, 64, 128, 1]>>
+// CHECK: %alloc = memref.alloc() : memref<2x2x64x64xf32>
+// CHECK: memref.copy %reinterpret_cast_0, %alloc : memref<2x2x64x64xf32, strided<[8192, 64, 128, 1]>> to memref<2x2x64x64xf32>
+// CHECK: %[[VIEW:.*]] = memref.reinterpret_cast %alloc to offset: [0], sizes: [4, 64, 64], strides: [4096, 64, 1] : memref<2x2x64x64xf32> to memref<4x64x64xf32>
+// CHECK: memref.copy %[[VIEW]], %[[RET]] : memref<4x64x64xf32> to memref<4x64x64xf32>
+// CHECK-NEXT: vx.drop %alloc : memref<2x2x64x64xf32>
+// CHECK-NEXT: return
+// CHECK: }

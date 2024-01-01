@@ -1,0 +1,21 @@
+//===- main.vx - Vx Compiler -------------------------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: vxc --package tests=tests %s --action emit-mlir 2>&1 | FileCheck %s # flat-codegen
+// Importing a module that imports another pulls both levels in: the call here resolves to
+// do_ops, and do_ops's own calls resolve to the module it imported.
+// CHECK-LABEL: func.func @main() -> i32
+// CHECK: call @do_ops(%{{.*}}, %{{.*}}) : (f32, f32) -> f32
+// CHECK-LABEL: func.func @do_ops(%arg0: f32, %arg1: f32) -> f32
+// CHECK: call @multiply(%{{.*}}, %{{.*}}) : (f32, f32) -> f32
+// CHECK: call @subtract(%{{.*}}, %{{.*}}) : (f32, f32) -> f32
+import tests::frontend::pass::modules_nested::ops;
+
+fn main() -> i32 {
+  let result = do_ops(5.5, 3.5);
+  return 0;
+}

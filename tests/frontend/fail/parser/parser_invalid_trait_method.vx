@@ -1,0 +1,18 @@
+//===- parser_invalid_trait_method.vx - Vx Compiler --------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: not vxc %s 2>&1 | FileCheck %s
+//
+// A trait method with no name: the error points at the bad token `(`, not at
+// the next one.
+//
+// CHECK: Expected method name
+// CHECK:   fn (self: Tensor<f32, [?, ?]>) -> Tensor<i32, [?, ?]>;
+// CHECK: ~~~~^~~~~
+trait MissingMethodName {
+  fn (self: Tensor<f32, [?, ?]>) -> Tensor<i32, [?, ?]>;
+}

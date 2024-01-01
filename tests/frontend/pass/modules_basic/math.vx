@@ -1,0 +1,18 @@
+//===- math.vx - Vx Compiler -------------------------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s
+// An imported module's function is emitted under its own name with its own body.
+// CHECK-LABEL: func.func @add
+// CHECK: arith.addf
+pub fn add(a : f32, b : f32) -> f32 {
+  return a + b;
+}
+
+struct Grid {
+  data : f32
+}

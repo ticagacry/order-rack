@@ -1,0 +1,15 @@
+//===- parser_invalid_operator.vx - Vx Compiler -------------------*- Vx
+//-*-===//
+// CHECK: Error at {{.*}}parser_invalid_operator.vx:13:16: {{.*}}Expected expression, found Unknown('~')
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: not vxc %s 2>&1 | FileCheck %s
+
+fn main() -> i32 {
+  let x = 10 % ~2;
+  return x;
+}

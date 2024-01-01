@@ -1,0 +1,37 @@
+//===- tensor_shape_spellings.vx - Vx Compiler ------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// The three replacements for the dims-less `Tensor` (Vx#399), each lowering to what it says:
+// a stated shape to that memref, an empty shape to rank 0, and a run-time shape to a fully
+// dynamic memref. `Tensor<f32, []>` and `Tensor<f32, [?, ?]>` are different types, which is the
+// distinction the one spelling could not draw.
+//
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s
+
+// CHECK-LABEL: func.func @shaped(%arg0: memref<2x3xf32> {vx.owned}) -> i32
+fn shaped(t : Tensor<f32, [2, 3]>) -> i32 {
+  return 0;
+}
+
+// CHECK-LABEL: func.func @rank0(%arg0: memref<f32> {vx.owned}) -> i32
+fn rank0(t : Tensor<f32, []>) -> i32 {
+  return 0;
+}
+
+// CHECK-LABEL: func.func @dynamic(%arg0: memref<?x?xf32> {vx.owned}) -> i32
+fn dynamic(t : Tensor<f32, [?, ?]>) -> i32 {
+  return 0;
+}
+
+fn main() -> i32 {
+  let a = unsafe { Tensor<f32, [2, 3]>::uninit() };
+  let s : Tensor<f32, []> = 1.0;
+  // A stated shape is accepted where a run-time one is declared: passing it forgets the shape.
+  // Tensors are linear, so each call gets its own value.
+  let b = unsafe { Tensor<f32, [2, 3]>::uninit() };
+  return shaped(a) + rank0(s) + dynamic(b);
+}

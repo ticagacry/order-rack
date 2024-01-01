@@ -1,0 +1,20 @@
+//===- tcp_read_length_requires_u64.vx - Vx Compiler --------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: not vxc %s --action emit-mlir 2>&1 | FileCheck %s
+// A positive signed length must not reach a TCP read.
+// CHECK: Error[E3003]{{.*}}'TcpStream::read_raw'. Expected u64, got i64
+import std::net;
+
+fn read_with_an_i64(stream : &mut TcpStream) -> void {
+  let length : i64 = 1;
+  unsafe { let _count = (*stream).read_raw(0 as *mut u8, length); }
+}
+
+fn main() -> i32 {
+  return 0;
+}

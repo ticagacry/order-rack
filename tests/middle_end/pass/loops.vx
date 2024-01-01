@@ -1,0 +1,22 @@
+//===- loops.vx - Vx Compiler ------------------------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s --check-prefix=FLAT
+// The CHECK lines hold for both code generators. The flat one writes the loop as an affine loop.
+// CHECK: module
+// CHECK: memref.store
+// CHECK: return
+// FLAT: affine.for %{{.*}} = 0 to 10 {
+
+fn test_loop(a : Tensor<f32, [10, 10]>, b : Tensor<f32, [10, 10]>) -> Tensor<f32, [10, 10]> {
+  let mut result = unsafe { Tensor<f32, [10, 10]>::uninit() };
+  for i in 0..10 {
+    result[i][i] = a[i][i] * b[i][i];
+  }
+  return result;
+}

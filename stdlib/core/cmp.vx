@@ -1,0 +1,477 @@
+//===- cmp.vx - Vx Standard Library -------------------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// Ordering and equality.
+//
+// This is the first module written as a trait tower rather than a set of inherent
+// methods: one required method per trait and the rest as defaults. It works because
+// default method bodies landed.
+//
+// `min`, `max` and `clamp` belong to `Ord` rather than to `core::num`.
+// A type gets them by implementing `cmp` and nothing else.
+//
+// A trait method carries no doc comment: the parser wants `fn` and does not skip one.
+// What each default does is in its name and its one line of body.
+//
+// `PartialOrd` is here for the floats, which cannot be `Ord`: a comparison against NaN
+// answers with none of Less, Equal or Greater, so `partial_cmp` returns an `Option`. The
+// integer widths get it too, answering `Some` always, so a body written over `PartialOrd`
+// works for every number.
+//
+// The unsigned widths and `bool` are stamped like the signed ones. Their comparisons are
+// right on the flat path only -- the legacy code generator picks its arithmetic from the
+// printed MLIR type, which carries no sign, so `<` on a `u32` takes the signed op and
+// `true > false` reads as -1 > 0. `tests/backend/pass/core_cmp_unsigned.vx` is flat-only
+// for that reason.
+//
+// Not here:
+//
+//   free `max`, `min`   the names are recognized by the compiler as the tensor reductions,
+//                       so a function called `max` in `core` is never reached (Vx#223).
+//                       `Ord::max` and `Ord::min` are methods and work.
+//   `Reverse<T>`        the generic struct with the inverted `Ord` impl runs, and declines
+//                       on the flat path with an emitter gap (Vx#712). It lands when that
+//                       closes, since `core` is the corpus the flat path is measured on.
+import core::marker;
+import core::ops;
+import core::option;
+
+enum Ordering {
+  Less,
+  Equal,
+  Greater,
+}
+
+/// An ordering is three states and no payload, so it copies. Without this a comparison
+/// could only be read once: `let o = a.cmp(&b);` would consume `o` at its first use.
+impl Copy for Ordering {}
+
+impl Ordering {
+  /// Is this Less?
+  pub fn is_lt(self : Ordering) -> bool {
+    match self {
+      Ordering::Less() => {
+        return true;
+      }
+      Ordering::Equal() => {
+        return false;
+      }
+      Ordering::Greater() => {
+        return false;
+      }
+    }
+  }
+
+  /// Is this Greater?
+  pub fn is_gt(self : Ordering) -> bool {
+    match self {
+      Ordering::Less() => {
+        return false;
+      }
+      Ordering::Equal() => {
+        return false;
+      }
+      Ordering::Greater() => {
+        return true;
+      }
+    }
+  }
+
+  /// Is this Equal?
+  pub fn is_eq(self : Ordering) -> bool {
+    match self {
+      Ordering::Less() => {
+        return false;
+      }
+      Ordering::Equal() => {
+        return true;
+      }
+      Ordering::Greater() => {
+        return false;
+      }
+    }
+  }
+
+  /// Is this anything but Equal?
+  pub fn is_ne(self : Ordering) -> bool {
+    return !self.is_eq();
+  }
+
+  /// Is this Less or Equal?
+  pub fn is_le(self : Ordering) -> bool {
+    return !self.is_gt();
+  }
+
+  /// Is this Greater or Equal?
+  pub fn is_ge(self : Ordering) -> bool {
+    return !self.is_lt();
+  }
+
+  /// Less becomes Greater and back; Equal stays.
+  pub fn reverse(self : Ordering) -> Ordering {
+    match self {
+      Ordering::Less() => {
+        return Ordering::Greater();
+      }
+      Ordering::Equal() => {
+        return Ordering::Equal();
+      }
+      Ordering::Greater() => {
+        return Ordering::Less();
+      }
+    }
+  }
+
+  /// `then`, with the second comparison left uncomputed unless it is needed.
+  pub fn then_with(self : Ordering, f : Closure0<Ordering>) -> Ordering {
+    match self {
+      Ordering::Less() => {
+        return Ordering::Less();
+      }
+      Ordering::Equal() => {
+        let p = f.func;
+        return p(f.env);
+      }
+      Ordering::Greater() => {
+        return Ordering::Greater();
+      }
+    }
+  }
+
+  /// This one unless it is Equal, in which case the other. Chains comparisons: order by
+  /// the first field, and on a tie by the second.
+  pub fn then(self : Ordering, other : Ordering) -> Ordering {
+    match self {
+      Ordering::Less() => {
+        return Ordering::Less();
+      }
+      Ordering::Equal() => {
+        return other;
+      }
+      Ordering::Greater() => {
+        return Ordering::Greater();
+      }
+    }
+  }
+}
+
+trait PartialEq {
+  /// Are the two values equal?
+  ///
+  /// The only required method of this trait. "Partial" means equality need not be
+  /// reflexive: a NaN is not equal to itself, and `f32` implements this
+  /// and not `Ord` for that reason.
+  fn eq(self : &Self, other : &Self) -> bool;
+
+  /// Are the two values different? The negation of `eq`, and not spelled `!=`, which answers
+  /// false for a NaN on both sides (Vx#716).
+  fn ne(self : &Self, other : &Self) -> bool {
+    return !self.eq(other);
+  }
+}
+
+/// Equality that is reflexive: every value equals itself. A marker, since Vx has no
+/// supertraits yet to tie it to `PartialEq`. The floats do not implement it, because a NaN
+/// is not equal to itself.
+trait Eq {}
+
+trait Ord {
+  /// Where this value sits relative to the other: Less, Equal or Greater.
+  ///
+  /// The only required method. Every other method of this trait is a default written over it,
+  /// so a type joins the ordering by writing this one and nothing else.
+  ///
+  /// The order must be total, which is why the floats do not implement this trait: a NaN
+  /// compares to nothing, and `PartialOrd` is where they answer.
+  fn cmp(self : &Self, other : &Self) -> Ordering;
+
+  /// Is this value less than the other?
+  fn lt(self : &Self, other : &Self) -> bool {
+    return self.cmp(other).is_lt();
+  }
+
+  /// Is this value less than or equal to the other?
+  fn le(self : &Self, other : &Self) -> bool {
+    return self.cmp(other).is_le();
+  }
+
+  /// Is this value greater than the other?
+  fn gt(self : &Self, other : &Self) -> bool {
+    return self.cmp(other).is_gt();
+  }
+
+  /// Is this value greater than or equal to the other?
+  fn ge(self : &Self, other : &Self) -> bool {
+    return self.cmp(other).is_ge();
+  }
+
+  /// The greater of the two, taking both by value and handing one back: `other` when they
+  /// compare equal.
+  ///
+  /// A method rather than a free function, because the compiler reads the
+  /// bare names `max` and `min` as the tensor reductions (Vx#223).
+  fn max(self : Self, other : Self) -> Self {
+    if self.gt(&other) {
+      return self;
+    }
+    return other;
+  }
+
+  /// The lesser of the two: `self` when they compare equal.
+  fn min(self : Self, other : Self) -> Self {
+    if self.le(&other) {
+      return self;
+    }
+    return other;
+  }
+
+  /// This value brought inside the range, so `lo` below it and `hi` above it.
+  ///
+  /// # Panics
+  ///
+  /// When `lo` is greater than `hi`, which asks for a range no value can be in.
+  fn clamp(self : Self, lo : Self, hi : Self) -> Self {
+    assert(lo.le(&hi), "clamp needs lo <= hi");
+    if self.lt(&lo) {
+      return lo;
+    }
+    if self.gt(&hi) {
+      return hi;
+    }
+    return self;
+  }
+}
+
+/// One required method per trait; everything else is a default.
+macro_rules stamp_cmp {
+  ($t : ident) => {
+    impl PartialEq for $t {
+      /// Equality at this width.
+      fn eq(self : &$t, other : &$t) -> bool {
+        return *self == *other;
+      }
+    }
+
+    impl Eq for $t {}
+
+    impl Ord for $t {
+      /// The three-way comparison at this width.
+      fn cmp(self : &$t, other : &$t) -> Ordering {
+        if *self < *other {
+          return Ordering::Less();
+        }
+        if *self > *other {
+          return Ordering::Greater();
+        }
+        return Ordering::Equal();
+      }
+
+      // These three compare the values directly. The defaults go through `cmp` and references,
+      // and an `across` loop cannot call a function that takes a reference.
+
+      /// The greater of the two: `other` when they are equal.
+      fn max(self : $t, other : $t) -> $t
+      ensures writes_only()
+      {
+        if self > other {
+          return self;
+        }
+        return other;
+      }
+
+      /// The lesser of the two: `self` when they are equal.
+      fn min(self : $t, other : $t) -> $t
+      ensures writes_only()
+      {
+        if self <= other {
+          return self;
+        }
+        return other;
+      }
+
+      /// This value brought inside the range, so `lo` below it and `hi` above it.
+      ///
+      /// # Panics
+      ///
+      /// When `lo` is greater than `hi`.
+      fn clamp(self : $t, lo : $t, hi : $t) -> $t
+      ensures writes_only()
+      {
+        assert(lo <= hi, "clamp needs lo <= hi");
+        if self < lo {
+          return lo;
+        }
+        if self > hi {
+          return hi;
+        }
+        return self;
+      }
+    }
+  };
+}
+
+stamp_cmp!(i8);
+stamp_cmp!(i16);
+stamp_cmp!(i32);
+stamp_cmp!(i64);
+stamp_cmp!(u8);
+stamp_cmp!(u16);
+stamp_cmp!(u32);
+stamp_cmp!(u64);
+stamp_cmp!(usize);
+stamp_cmp!(bool);
+
+/// A comparison that may answer with nothing, which is what a float needs: NaN is neither
+/// less than, equal to, nor greater than anything, itself included.
+trait PartialOrd {
+  /// Where this value sits relative to the other, or nothing when they do not compare.
+  ///
+  /// Nothing is what a float answers against a NaN: it is neither less than, equal to, nor
+  /// greater than anything, itself included. Over a total order this always answers `Some`,
+  /// and the integer widths implement it that way so a body written over `PartialOrd` works
+  /// for every number.
+  fn partial_cmp(self : &Self, other : &Self) -> Option<Ordering>;
+}
+
+// `a < b` on a type with `partial_cmp` and no `lt` is `partial_lt(&a, &b)`, and the same for
+// the others. Each is false when the two do not compare, as Rust's are. They are generic so
+// that only a program comparing such a type compiles them.
+
+/// `a < b` for a `PartialOrd` type: false when the two do not compare.
+pub fn partial_lt<T : PartialOrd>(a : &T, b : &T) -> bool {
+  let order = a.partial_cmp(b);
+  if order.is_none() {
+    return false;
+  }
+  return order.unwrap().is_lt();
+}
+
+/// `a <= b` for a `PartialOrd` type: false when the two do not compare.
+pub fn partial_le<T : PartialOrd>(a : &T, b : &T) -> bool {
+  let order = a.partial_cmp(b);
+  if order.is_none() {
+    return false;
+  }
+  return order.unwrap().is_le();
+}
+
+/// `a > b` for a `PartialOrd` type: false when the two do not compare.
+pub fn partial_gt<T : PartialOrd>(a : &T, b : &T) -> bool {
+  let order = a.partial_cmp(b);
+  if order.is_none() {
+    return false;
+  }
+  return order.unwrap().is_gt();
+}
+
+/// `a >= b` for a `PartialOrd` type: false when the two do not compare.
+pub fn partial_ge<T : PartialOrd>(a : &T, b : &T) -> bool {
+  let order = a.partial_cmp(b);
+  if order.is_none() {
+    return false;
+  }
+  return order.unwrap().is_ge();
+}
+
+/// For a type that is already `Ord`, every comparison has an answer.
+macro_rules stamp_total_partial_ord {
+  ($t : ident) => {
+    impl PartialOrd for $t {
+      /// Always an answer, since this type is totally ordered.
+      fn partial_cmp(self : &$t, other : &$t) -> Option<Ordering> {
+        return Option<Ordering>::Some(self.cmp(other));
+      }
+    }
+  };
+}
+
+stamp_total_partial_ord!(i8);
+stamp_total_partial_ord!(i16);
+stamp_total_partial_ord!(i32);
+stamp_total_partial_ord!(i64);
+stamp_total_partial_ord!(u8);
+stamp_total_partial_ord!(u16);
+stamp_total_partial_ord!(u32);
+stamp_total_partial_ord!(u64);
+stamp_total_partial_ord!(usize);
+stamp_total_partial_ord!(bool);
+
+/// The floats get equality and the partial comparison, and no `Ord`. The three tests are
+/// written out rather than ending in an `else`, so a pair that answers false to all of
+/// them -- which is what NaN does -- falls through to `None`.
+macro_rules stamp_float_cmp {
+  ($t : ident) => {
+    impl PartialEq for $t {
+      /// Equality at this width. A NaN is equal to nothing, itself included.
+      fn eq(self : &$t, other : &$t) -> bool {
+        return *self == *other;
+      }
+    }
+
+    impl PartialOrd for $t {
+      /// The comparison, or nothing when either side is a NaN.
+      fn partial_cmp(self : &$t, other : &$t) -> Option<Ordering> {
+        if *self < *other {
+          return Option<Ordering>::Some(Ordering::Less());
+        }
+        if *self > *other {
+          return Option<Ordering>::Some(Ordering::Greater());
+        }
+        if *self == *other {
+          return Option<Ordering>::Some(Ordering::Equal());
+        }
+        return Option<Ordering>::None();
+      }
+    }
+  };
+}
+
+stamp_float_cmp!(f32);
+stamp_float_cmp!(f64);
+
+/// The greater of two values by `f`, answering `b` when they compare equal.
+/// A free function because it takes the comparison rather than reading it off the type.
+/// The plain `max` and `min` are `Ord` methods here, since those two names are the
+/// compiler's tensor reductions.
+pub fn max_by<T>(a : T, b : T, f : Closure2<T, T, Ordering>) -> T {
+  let p = f.func;
+  if p(f.env, a, b).is_gt() {
+    return a;
+  }
+  return b;
+}
+
+/// The lesser of the two by `f`, answering `a` when they compare equal.
+pub fn min_by<T>(a : T, b : T, f : Closure2<T, T, Ordering>) -> T {
+  let p = f.func;
+  if p(f.env, a, b).is_gt() {
+    return b;
+  }
+  return a;
+}
+
+/// The greater of two values by the key `f` gives each, answering `b` on equal keys.
+pub fn max_by_key<T, K : Ord>(a : T, b : T, f : Closure1<T, K>) -> T {
+  let p = f.func;
+  let ka = p(f.env, a);
+  let kb = p(f.env, b);
+  if ka.cmp(&kb).is_gt() {
+    return a;
+  }
+  return b;
+}
+
+/// The lesser of two values by the key `f` gives each, answering `a` on equal keys.
+pub fn min_by_key<T, K : Ord>(a : T, b : T, f : Closure1<T, K>) -> T {
+  let p = f.func;
+  let ka = p(f.env, a);
+  let kb = p(f.env, b);
+  if ka.cmp(&kb).is_gt() {
+    return b;
+  }
+  return a;
+}

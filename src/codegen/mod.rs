@@ -1,0 +1,239 @@
+pub mod flat;
+pub mod generator;
+pub mod lower;
+pub use generator::*;
+pub use lower::*;
+
+//===- melior_codegen.rs - Vx Compiler -------------------------*- Rust -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// This file implements the primary MLIR lowering pipeline using the Melior crate.
+// It translates the type-checked Vx Abstract Syntax Tree into specific MLIR dialects
+// (such as arith, scf, func, and linalg), performing the heavy lifting required
+// for optimization and hardware targeting.
+//
+//===----------------------------------------------------------------------===//
+use std::collections::HashMap;
+
+use melior::{
+    dialect::DialectRegistry,
+    ir::{Block, BlockLike, Location, Module, Region, RegionLike, Type, Value, ValueLike},
+    Context,
+};
+
+use crate::syntax::*;
+
+/// The name of the Enzyme wrapper a differentiated call goes through.
+///
+/// Enzyme recognizes the call by this name, so both backends have to spell it the same way:
+/// `__enzyme_fwddiff_jvp_f` for forward mode, `__enzyme_autodiff_grad_f` for reverse.
+/// The largest tensor that goes on the stack, in bytes. A larger one goes on the heap. It is the
+/// limit that `promoteOwnedBuffers` in `src/dialect/VxLowering.cpp` uses for a local tensor.
+pub const STACK_TENSOR_BYTES: u64 = 4096;
+
+/// Whether a buffer of the static memref type `memty`, such as `memref<4x8xf32>`, is at most
+/// `STACK_TENSOR_BYTES`. An element type that is not a number counts as 8 bytes.
+pub fn fits_on_the_stack(memty: &str) -> bool {
+    let Some(shape) = memty
+        .strip_prefix("memref<")
+        .and_then(|b| b.split([',', '>']).next())
+    else {
+        return false;
+    };
+    let mut parts: Vec<&str> = shape.split('x').collect();
+    let Some(elem) = parts.pop() else {
+        return false;
+    };
+    let bytes: u64 = match elem {
+        "f16" | "bf16" => 2,
+        "f32" => 4,
+        "f64" => 8,
+        e if e.starts_with('i') => e[1..].parse::<u64>().map_or(8, |bits| bits.div_ceil(8)),
+        e if e.starts_with("f8") || e.starts_with("f4") => 1,
+        _ => 8,
+    };
+    let mut total = bytes;
+    for d in parts {
+        let Ok(n) = d.parse::<u64>() else {
+            return false;
+        };
+        total = total.saturating_mul(n);
+    }
+    total <= STACK_TENSOR_BYTES
+}
+
+pub fn enzyme_wrapper_name(forward: bool, target: &str) -> String {
+    if forward {
+        format!("__enzyme_fwddiff_jvp_{target}")
+    } else {
+        format!("__enzyme_autodiff_grad_{target}")
+    }
+}
+
+/// `core::libm` functions whose derivative Enzyme already knows under their C name. They read
+/// a float's bits, which Enzyme cannot differentiate, so each is marked to be differentiated as
+/// the C function instead.
+const ENZYME_KNOWN_LIBM: &[(&str, &str)] = &[
+    ("libm_sinf", "sinf"),
+    ("libm_cosf", "cosf"),
+    ("libm_tanf", "tanf"),
+    ("libm_asinf", "asinf"),
+    ("libm_acosf", "acosf"),
+    ("libm_atanf", "atanf"),
+    ("libm_atan2f", "atan2f"),
+    ("libm_sinhf", "sinhf"),
+    ("libm_coshf", "coshf"),
+    ("libm_tanhf", "tanhf"),
+    ("libm_asinhf", "asinhf"),
+    ("libm_acoshf", "acoshf"),
+    ("libm_atanhf", "atanhf"),
+    ("libm_expf", "expf"),
+    ("libm_exp2f", "exp2f"),
+    ("libm_exp10f", "exp10f"),
+    ("libm_expm1f", "expm1f"),
+    ("libm_logf", "logf"),
+    ("libm_log2f", "log2f"),
+    ("libm_log10f", "log10f"),
+    ("libm_log1pf", "log1pf"),
+    ("libm_log", "log"),
+    ("libm_log2", "log2"),
+    ("libm_log10", "log10"),
+    ("libm_log1p", "log1p"),
+    ("libm_exp", "exp"),
+    ("libm_exp2", "exp2"),
+    ("libm_expm1", "expm1"),
+    ("libm_sin", "sin"),
+    ("libm_cos", "cos"),
+    ("libm_tan", "tan"),
+    ("libm_asin", "asin"),
+    ("libm_acos", "acos"),
+    ("libm_atan", "atan"),
+    ("libm_atan2", "atan2"),
+    ("libm_hypot", "hypot"),
+    ("libm_pow", "pow"),
+    ("libm_sinh", "sinh"),
+    ("libm_cosh", "cosh"),
+    ("libm_tanh", "tanh"),
+    ("libm_asinh", "asinh"),
+    ("libm_acosh", "acosh"),
+    ("libm_atanh", "atanh"),
+    ("libm_cbrt", "cbrt"),
+    ("libm_cbrtf", "cbrtf"),
+    ("libm_erff", "erff"),
+    ("libm_hypotf", "hypotf"),
+    ("libm_powf", "powf"),
+];
+
+/// Gives each function in `ENZYME_KNOWN_LIBM` the `enzyme_math` attribute naming its C function.
+pub fn mark_libm_for_enzyme<'c>(context: &'c Context, module: &mut Module<'c>) {
+    use melior::ir::attribute::{Attribute, StringAttribute};
+    use melior::ir::operation::{OperationLike, OperationMutLike};
+    let mut next = module.body().first_operation_mut();
+    while let Some(mut op) = next {
+        next = op.next_in_block_mut();
+        if op.name().as_string_ref().as_str() != Ok("func.func") {
+            continue;
+        }
+        let Some(name) = op
+            .attribute("sym_name")
+            .ok()
+            .and_then(|a| StringAttribute::try_from(a).ok())
+        else {
+            continue;
+        };
+        let Some((_, c_name)) = ENZYME_KNOWN_LIBM.iter().find(|(n, _)| *n == name.value()) else {
+            continue;
+        };
+        assert!(
+            op.attribute("passthrough").is_err(),
+            "{} already has LLVM attributes",
+            name.value()
+        );
+        let attr = format!("[[\"enzyme_math\", \"{c_name}\"]]");
+        op.set_attribute("passthrough", Attribute::parse(context, &attr).unwrap());
+    }
+}
+
+extern "C" {
+    fn registerVxDialect(ctx: mlir_sys::MlirContext);
+    fn registerVxPassesC();
+    fn mlirEnableOptimizationRemarks(ctx: mlir_sys::MlirContext);
+}
+
+use std::sync::Once;
+
+static INIT: Once = Once::new();
+
+/// Registers every MLIR pass, the upstream ones and the Vx ones, once in the process. MLIR keeps
+/// the passes in a global map with no lock, so two threads that register at the same time can
+/// corrupt the heap. Call this, and not the MLIR registration functions.
+pub fn init_codegen_globals() {
+    INIT.call_once(|| {
+        melior::utility::register_all_passes();
+        register_vx_passes();
+    });
+}
+
+pub fn register_vx_dialect(context: &Context) {
+    unsafe {
+        registerVxDialect(context.to_raw());
+    }
+}
+
+pub fn enable_optimization_remarks(context: &Context) {
+    unsafe {
+        mlirEnableOptimizationRemarks(context.to_raw());
+    }
+}
+
+fn register_vx_passes() {
+    unsafe {
+        registerVxPassesC();
+    }
+}
+
+pub fn lower_to_llvm<'c>(context: &'c Context, module: &mut Module<'c>) -> Result<(), String> {
+    // Register the custom `vx` dialect before loading dialects
+    register_vx_dialect(context);
+
+    // Ensure all passes (built-in and custom) are registered exactly once globally
+    init_codegen_globals();
+    mark_libm_for_enzyme(context, module);
+
+    let pass_manager = melior::pass::PassManager::new(context);
+    // Verify after each pass. NOTE: this only checks IR validity; it does not
+    // catch the NPU dispatch ABI limitation (by-value floats), which is a
+    // runtime concern. See docs/lang/abi.md and runtime/npu_dispatch.mm.
+    pass_manager.enable_verifier(true);
+
+    // Run unified pipeline. Custom Vx lowering passes run first, followed by standard lowering.
+    // `vx-expand-narrow-floats` and `arith-expand` turn conversions to and from fp8, fp4 and bf16
+    // into integer operations, bf16 only after `vx-to-llvm` compiles the NVIDIA GPU kernels; see
+    // the note on the copy of this pipeline in src/driver.rs. `vx-expand-narrow-floats` also runs
+    // first, before a pass folds a conversion of a constant with MLIR's own rounding.
+    let mut pipeline =
+        "builtin.module(vx-expand-narrow-floats,vx-count-callbacks,vx-libc-externs-to-llvm,convert-vx-to-standard,vx-check-integer-division,vx-reorderable-reductions,vx-expand-narrow-floats,arith-expand{include-f8e8m0=true},vx-to-llvm,arith-expand{include-bf16=true},".to_string();
+    // `vx-libc-externs-to-llvm` makes a program's `malloc` and `free` the `llvm.func` that
+    // the task lowering and finalize-memref-to-llvm reuse, so neither declares a second one.
+    // symbol-dce drops the declarations that nothing calls.
+    // `vx-promote-buffers-to-stack` + `vx-normalize-stack-buffers`: a small buffer that does not escape
+    // belongs on the stack rather than in a `malloc` nothing frees, and the hoist is what makes
+    // the promoted allocation a frame slot instead of per-iteration stack growth (#641). What
+    // stays on the heap is freed at its drop, by convert-vx-to-standard.
+    // See the fuller note on the copy of this pipeline in src/driver.rs.
+    pipeline.push_str("symbol-dce,func.func(convert-linalg-to-loops,lower-affine),convert-scf-to-cf,expand-strided-metadata,func.func(vx-promote-buffers-to-stack),func.func(vx-normalize-stack-buffers),func.func(lower-affine),convert-vector-to-llvm,finalize-memref-to-llvm,convert-func-to-llvm,convert-index-to-llvm,convert-math-to-llvm,convert-math-to-libm,convert-func-to-llvm,vx-lower-host-asserts,convert-cf-to-llvm,convert-arith-to-llvm,convert-ub-to-llvm,reconcile-unrealized-casts,vx-c-abi,vx-lifetime-markers-on-allocas,vx-hide-program-symbols,vx-probe-stack,vx-order-relaxed-reads)");
+
+    melior::utility::parse_pass_pipeline(pass_manager.as_operation_pass_manager(), &pipeline)
+        .map_err(|e| format!("Failed to parse pass pipeline: {}", e))?;
+
+    pass_manager
+        .run(module)
+        .map_err(|e| format!("Failed to lower MLIR module to LLVM: {}", e))?;
+
+    Ok(())
+}

@@ -1,0 +1,31 @@
+//===- tensor_fill_constructor.vx - Vx Compiler -----------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// `Tensor<T, [..]>::fill(v)` allocates and writes `v` into every element. It
+// replaces `let a : Tensor<f32, [2, 2]> = 1.0`, which said the same thing by
+// looking like an assignment and lowered two different ways on the two paths.
+//
+// Read back rather than pinned only as IR: a `linalg.fill` that emits and does
+// not write is the failure this is for.
+//
+// The buffer has the static shape written in the type, and the fill writes into it.
+//
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s # flat-codegen
+// CHECK-LABEL: func.func @main() -> i32
+// CHECK: %[[BUF:.*]] = memref.alloc() : memref<2x2xf32>
+// CHECK: %[[V:.*]] = arith.constant 7.000000e+00 : f32
+// CHECK: linalg.fill ins(%[[V]] : f32) outs(%[[BUF]] : memref<2x2xf32>)
+
+fn main() -> i32 {
+  let a = Tensor<f32, [2, 2]>::fill(7.0);
+  // Exit 0 only if the last element really carries the value: an allocation
+  // that emits the fill and does not write it reads back as something else.
+  if a[1][1] as i32 == 7 {
+    return 0;
+  }
+  return 1;
+}

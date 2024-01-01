@@ -1,0 +1,17 @@
+//===- method_invalid.vx - Vx Compiler ---------------------------*- Vx -*-===//
+// CHECK: Cannot call as_ptr on Dummy
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: not vxc %s 2>&1 | FileCheck %s
+struct Dummy {
+  val : Tensor<f32, [?, ?]>
+}
+
+fn test_invalid_method(d: Dummy) -> Tensor<i32, [?, ?]> {
+  let ptr = d.as_ptr(); // ERROR: Cannot call as_ptr on Struct
+  return 0;
+}

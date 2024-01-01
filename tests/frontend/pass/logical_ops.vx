@@ -1,0 +1,34 @@
+//===- logical_ops.vx - Vx Compiler ------------------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s # flat-codegen
+// `&&` and `||` short-circuit, so they are control flow and not arith.andi/ori: each becomes a
+// branch on the left operand over a result slot, and only the taken arm stores the right one.
+// `!` is the one that stays arithmetic -- a xor against true.
+// The result slot is allocated in the entry block, ahead of the comparisons: a
+// slot emitted where its value is first needed sits inside whatever loop
+// encloses it, and an alloca is only given back when the function returns.
+// CHECK-LABEL: func.func @parser_logical_pass() -> i1
+// CHECK: %[[AND:.*]] = memref.alloca() : memref<i1>
+// CHECK: %[[LT:.*]] = arith.cmpi slt
+// CHECK: %[[EQ:.*]] = arith.cmpi eq
+// CHECK: cf.cond_br %[[LT]], ^[[T:bb[0-9]+]], ^[[F:bb[0-9]+]]
+// CHECK: ^[[T]]:
+// CHECK: memref.store %[[EQ]], %[[AND]][] : memref<i1>
+// CHECK: ^[[F]]:
+// CHECK: %[[FALSE:.*]] = arith.constant false
+// CHECK: memref.store %[[FALSE]], %[[AND]][] : memref<i1>
+// CHECK: arith.xori %[[EQ]], %{{.*}} : i1
+fn parser_logical_pass() -> bool {
+  let a = 1;
+  let b = 2;
+  let c = a < b;
+  let d = a == b;
+  let e = c && d;
+  let f = c || !d;
+  return f;
+}

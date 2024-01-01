@@ -1,0 +1,16 @@
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s # flat-codegen
+// CHECK-LABEL: func.func @main() -> i32
+// CHECK: call @"Vec::new$i32"() : () -> !llvm.struct<(ptr, i32, i32)>
+// CHECK: call @ref$mut$Vec$i32$push$i32(%{{.*}}, %{{.*}}) : (!llvm.ptr, i32) -> i32
+// CHECK: call @ref$mut$Vec$i32$push$i32(%{{.*}}, %{{.*}}) : (!llvm.ptr, i32) -> i32
+// CHECK: call @ref$mut$Vec$i32$push$i32(%{{.*}}, %{{.*}}) : (!llvm.ptr, i32) -> i32
+// CHECK-LABEL: func.func @ref$mut$Vec$i32$push$i32(%arg0: !llvm.ptr {llvm.noalias}, %arg1: i32) -> i32
+// CHECK: call @vec_grow(%{{.*}}, %{{.*}}, %{{.*}}, %{{.*}}) : (!llvm.ptr, i64, i64, i64) -> !llvm.ptr
+import std::vec;
+import core::ops;
+fn main() -> i32 {
+  let x = 10;
+  let y = 20;
+  let mut v = vec![ x, y, x + y ];
+  return 0;
+}

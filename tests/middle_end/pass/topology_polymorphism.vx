@@ -1,0 +1,231 @@
+//===- topology_polymorphism.vx - Vx Compiler --------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: vxc %s --action emit-mlir --legacy-codegen 2>&1 | FileCheck %s
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s --check-prefix=FLAT
+//
+// One file for the whole topology-polymorphism surface (kept together so the test
+// suite links vxc once, not per case). The full emitted MLIR of the AST code generator
+// is checked; regenerate the CHECK lines with
+// `cargo run --bin update_mlir_test_checks -- <this file>`. The FLAT lines check that
+// the flat code generator writes the same `topology_name` on each spawn, and the same
+// `source_topology` and `space` on each transfer.
+//
+// FLAT-NOT: flat-codegen
+// FLAT-LABEL: func.func @main()
+// FLAT: {arch = "nvptx64", topology_name = "GPU[0]", vx.file = "{{.*}}", vx.line = {{[0-9]+}} : i64} : i32
+// FLAT: {arch = "nvptx64", topology_name = "GPU[0]", vx.file = "{{.*}}", vx.line = {{[0-9]+}} : i64} : i32
+// FLAT: {arch = "nvptx64", topology_name = "GPU[0]", vx.file = "{{.*}}", vx.line = {{[0-9]+}} : i64} : i32
+// FLAT: {topology_name = "CPU", vx.file = "{{.*}}", vx.line = {{[0-9]+}} : i64} : i32
+// FLAT: {arch = "nvptx64", topology_name = "GPU[0]", vx.file = "{{.*}}", vx.line = {{[0-9]+}} : i64} : i32
+// FLAT: {topology_name = "CPU", vx.file = "{{.*}}", vx.line = {{[0-9]+}} : i64} : i32
+// FLAT: {topology_name = "NPU[0]", vx.file = "{{.*}}", vx.line = {{[0-9]+}} : i64} : i32
+// FLAT: {arch = "nvptx64", topology_name = "GPU[0]", vx.file = "{{.*}}", vx.line = {{[0-9]+}} : i64} : i32
+// FLAT: {arch = "nvptx64", topology_name = "GPU[0]", vx.file = "{{.*}}", vx.line = {{[0-9]+}} : i64} : i32
+// FLAT-LABEL: func.func @stage$topology$746f706f6c6f6779286b696e64333a475055696e646578393a6e756d626572313a3029$topology$746f706f6c6f6779286b696e64333a43505529(
+// FLAT: {topology_name = "CPU", vx.file = "{{.*}}", vx.line = {{[0-9]+}} : i64} : i32
+// FLAT-LABEL: func.func @run_on$topology$746f706f6c6f6779286b696e64333a475055696e646578393a6e756d626572313a3029(
+// FLAT: {arch = "nvptx64", topology_name = "GPU[0]", vx.file = "{{.*}}", vx.line = {{[0-9]+}} : i64}
+// FLAT-LABEL: func.func @pipeline$topology$746f706f6c6f6779286b696e64333a475055696e646578393a6e756d626572313a3029$topology$746f706f6c6f6779286b696e64333a43505529$topology$746f706f6c6f6779286b696e64333a4e5055696e646578393a6e756d626572313a3029(
+// FLAT: "vx.transfer"(%arg0) <{target_topology = 0 : i32}> {source_topology = 500 : i32, space = "CPU_DRAM"}
+// FLAT-LABEL: func.func @move_between$topology$746f706f6c6f6779286b696e64333a475055696e646578393a6e756d626572313a3029$topology$746f706f6c6f6779286b696e64333a43505529(
+// FLAT: "vx.transfer"(%arg0) <{target_topology = 0 : i32}> {source_topology = 500 : i32, space = "CPU_DRAM"}
+//
+//   identity_on   -- signature-level `<D: Topology>` monomorphization
+//   run_on        -- body-level substitution (`spawn on(Topology::D)` in the body)
+//   move_between  -- `where Reachable<S, D>` + a real `transfer` in the body
+//   pipeline      -- multiple constraints `where Reachable<A,B>, Reachable<B,C>`
+//   stage         -- return-type-driven inference of D (from the `let` annotation)
+//   dispatch      -- `Reachable<A, B>` as a comptime predicate over a topology variable
+//   prune_demo    -- a statically-false comptime `Reachable` prunes its (invalid) branch
+
+// A host-backed novel memory that is unreachable, for the false comptime predicate.
+Topology Island {
+  memory: Memory::IslandRAM
+}
+
+fn identity_on<D: Topology>(x: Pinned<i32, Topology::D>) -> Pinned<i32, Topology::D> {
+  return x;
+}
+
+fn run_on<D: Topology>(x: Pinned<i32, Topology::D>) -> i32 {
+  spawn on(Topology::D) {
+    let y = x;
+  }
+  return 0;
+}
+
+fn move_between<S: Topology, D: Topology>(src: Pinned<i32, Topology::S>, dst: Pinned<i32, Topology::D>) -> i32 where Reachable<S, D> {
+  let staged = transfer(src, Memory::CPU_DRAM);
+  return 0;
+}
+
+fn pipeline<A: Topology, B: Topology, C: Topology>(a: Pinned<i32, Topology::A>, b: Pinned<i32, Topology::B>, c: Pinned<i32, Topology::C>) -> i32 where Reachable<A, B>, Reachable<B, C> {
+  let staged = transfer(a, Memory::CPU_DRAM);
+  return 0;
+}
+
+fn stage<S: Topology, D: Topology>(x: Pinned<i32, Topology::S>) -> Pinned<i32, Topology::D> where Reachable<S, D> {
+  spawn on(Topology::D) {
+    0
+  }
+}
+
+fn dispatch<D: Topology>(x: Pinned<i32, Topology::D>) -> i32 {
+  if comptime Reachable<Topology::CPU, D> {
+    let reachable = 1;
+  }
+  return 0;
+}
+
+fn prune_demo() -> i32 {
+  // GPU -> Island has no path, so this branch (with an undefined call) is pruned.
+  if comptime Reachable<Topology::GPU, Topology::Island> {
+    let bad = undefined_pruned_away();
+  }
+  return 0;
+}
+
+fn main() -> i32 {
+  let ga = spawn on(Topology::GPU) {
+    5
+  };
+  identity_on(ga);
+
+  let gb = spawn on(Topology::GPU) {
+    5
+  };
+  run_on(gb);
+
+  let gc = spawn on(Topology::GPU) {
+    5
+  };
+  let cc = spawn on(Topology::CPU) {
+    7
+  };
+  move_between(gc, cc);
+
+  let gd = spawn on(Topology::GPU) {
+    1
+  };
+  let cd = spawn on(Topology::CPU) {
+    2
+  };
+  let nd = spawn on(Topology::NPU[0]) {
+    3
+  };
+  pipeline(gd, cd, nd);
+
+  let ge = spawn on(Topology::GPU) {
+    5
+  };
+  let dst: Pinned<i32, Topology::CPU> = stage(ge);
+
+  let gf = spawn on(Topology::GPU) {
+    5
+  };
+  dispatch(gf);
+
+  prune_demo();
+  return 0;
+}
+
+// CHECK: module attributes {llvm.module_flags = {"Debug Info Version" = 3 : i32, "Dwarf Version" = 4 : i32}, vx.drops} {
+// CHECK:   func.func private @vx_init_signals()
+// CHECK:   func.func @main() -> i32 {
+// CHECK:     call @vx_init_signals() : () -> ()
+// CHECK:     %0 = vx.spawn topology(500) {
+// CHECK:       %c5_i32 = arith.constant 5 : i32
+// CHECK:       vx.yield %c5_i32 : i32
+// CHECK:     } : i32
+// CHECK:     %1 = call @identity_on$topology$746f706f6c6f6779286b696e64333a475055696e646578393a6e756d626572313a3029(%0) : (i32) -> i32
+// CHECK:     %2 = vx.spawn topology(500) {
+// CHECK:       %c5_i32 = arith.constant 5 : i32
+// CHECK:       vx.yield %c5_i32 : i32
+// CHECK:     } : i32
+// CHECK:     %3 = call @run_on$topology$746f706f6c6f6779286b696e64333a475055696e646578393a6e756d626572313a3029(%2) : (i32) -> i32
+// CHECK:     %4 = vx.spawn topology(500) {
+// CHECK:       %c5_i32 = arith.constant 5 : i32
+// CHECK:       vx.yield %c5_i32 : i32
+// CHECK:     } : i32
+// CHECK:     %5 = vx.spawn topology(0) {
+// CHECK:       %c7_i32 = arith.constant 7 : i32
+// CHECK:       vx.yield %c7_i32 : i32
+// CHECK:     } : i32
+// CHECK:     %6 = call @move_between$topology$746f706f6c6f6779286b696e64333a475055696e646578393a6e756d626572313a3029$topology$746f706f6c6f6779286b696e64333a43505529(%4, %5) : (i32, i32) -> i32
+// CHECK:     %7 = vx.spawn topology(500) {
+// CHECK:       %c1_i32 = arith.constant 1 : i32
+// CHECK:       vx.yield %c1_i32 : i32
+// CHECK:     } : i32
+// CHECK:     %8 = vx.spawn topology(0) {
+// CHECK:       %c2_i32 = arith.constant 2 : i32
+// CHECK:       vx.yield %c2_i32 : i32
+// CHECK:     } : i32
+// CHECK:     %9 = vx.spawn topology(100) {
+// CHECK:       %c3_i32 = arith.constant 3 : i32
+// CHECK:       vx.yield %c3_i32 : i32
+// CHECK:     } : i32
+// CHECK:     %10 = call @pipeline$topology$746f706f6c6f6779286b696e64333a475055696e646578393a6e756d626572313a3029$topology$746f706f6c6f6779286b696e64333a43505529$topology$746f706f6c6f6779286b696e64333a4e5055696e646578393a6e756d626572313a3029(%7, %8, %9) : (i32, i32, i32) -> i32
+// CHECK:     %11 = vx.spawn topology(500) {
+// CHECK:       %c5_i32 = arith.constant 5 : i32
+// CHECK:       vx.yield %c5_i32 : i32
+// CHECK:     } : i32
+// CHECK:     %12 = call @stage$topology$746f706f6c6f6779286b696e64333a475055696e646578393a6e756d626572313a3029$topology$746f706f6c6f6779286b696e64333a43505529(%11) : (i32) -> i32
+// CHECK:     %13 = vx.spawn topology(500) {
+// CHECK:       %c5_i32 = arith.constant 5 : i32
+// CHECK:       vx.yield %c5_i32 : i32
+// CHECK:     } : i32
+// CHECK:     %14 = call @dispatch$topology$746f706f6c6f6779286b696e64333a475055696e646578393a6e756d626572313a3029(%13) : (i32) -> i32
+// CHECK:     %15 = call @prune_demo() : () -> i32
+// CHECK:     %c0_i32 = arith.constant 0 : i32
+// CHECK:     return %c0_i32 : i32
+// CHECK:   }
+// CHECK:   func.func @stage$topology$746f706f6c6f6779286b696e64333a475055696e646578393a6e756d626572313a3029$topology$746f706f6c6f6779286b696e64333a43505529(%arg0: i32) -> i32 {
+// CHECK:     %0 = vx.spawn topology(0) {
+// CHECK:       %c0_i32 = arith.constant 0 : i32
+// CHECK:       vx.yield %c0_i32 : i32
+// CHECK:     } : i32
+// CHECK:     return %0 : i32
+// CHECK:   }
+// CHECK:   func.func @run_on$topology$746f706f6c6f6779286b696e64333a475055696e646578393a6e756d626572313a3029(%arg0: i32) -> i32 {
+// CHECK:     vx.spawn topology(500) {
+// CHECK:       vx.yield
+// CHECK:     }
+// CHECK:     %c0 = arith.constant 0 : index
+// CHECK:     %c0_i32 = arith.constant 0 : i32
+// CHECK:     return %c0_i32 : i32
+// CHECK:   }
+// CHECK:   func.func @prune_demo() -> i32 {
+// CHECK:     %c0 = arith.constant 0
+// CHECK:     %c0_i32 = arith.constant 0 : i32
+// CHECK:     return %c0_i32 : i32
+// CHECK:   }
+// CHECK:   func.func @pipeline$topology$746f706f6c6f6779286b696e64333a475055696e646578393a6e756d626572313a3029$topology$746f706f6c6f6779286b696e64333a43505529$topology$746f706f6c6f6779286b696e64333a4e5055696e646578393a6e756d626572313a3029(%arg0: i32, %arg1: i32, %arg2: i32) -> i32 {
+// CHECK:     %0 = "vx.transfer"(%arg0) <{target_topology = 0 : i32}> {source_topology = 500 : i32, space = "CPU_DRAM"} : (i32) -> i32
+// CHECK:     %c0_i32 = arith.constant 0 : i32
+// CHECK:     return %c0_i32 : i32
+// CHECK:   }
+// CHECK:   func.func @move_between$topology$746f706f6c6f6779286b696e64333a475055696e646578393a6e756d626572313a3029$topology$746f706f6c6f6779286b696e64333a43505529(%arg0: i32, %arg1: i32) -> i32 {
+// `source_topology` is where the datum is coming *from*, which `target_topology`
+// does not say: a transfer home names the host and nothing else, so a backend
+// reading only the target cannot tell a fetch from a device apart from a copy
+// between two host buffers. Here it is known exactly, because `Pinned<i32,
+// Topology::A>` monomorphised to GPU and the placement is in the type (#321).
+// CHECK:     %0 = "vx.transfer"(%arg0) <{target_topology = 0 : i32}> {source_topology = 500 : i32, space = "CPU_DRAM"} : (i32) -> i32
+// CHECK:     %c0_i32 = arith.constant 0 : i32
+// CHECK:     return %c0_i32 : i32
+// CHECK:   }
+// CHECK:   func.func @identity_on$topology$746f706f6c6f6779286b696e64333a475055696e646578393a6e756d626572313a3029(%arg0: i32) -> i32 {
+// CHECK:     return %arg0 : i32
+// CHECK:   }
+// CHECK:   func.func @dispatch$topology$746f706f6c6f6779286b696e64333a475055696e646578393a6e756d626572313a3029(%arg0: i32) -> i32 {
+// CHECK:     %c1_i32 = arith.constant 1 : i32
+// CHECK:     %c0 = arith.constant 0
+// CHECK:     %c0_i32 = arith.constant 0 : i32
+// CHECK:     return %c0_i32 : i32
+// CHECK:   }
+// CHECK: }

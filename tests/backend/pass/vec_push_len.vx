@@ -1,0 +1,49 @@
+//===- vec_push_len.vx - Vx Compiler -----------------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// Regression for #205: `Vec::push`'s `self.len = self.len + 1` (a field
+// assignment on a monomorphized generic through `&mut self`) must persist.
+// Before the fix every push wrote to index 0 and `len` stayed 0.
+//===----------------------------------------------------------------------===//
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s # flat-codegen
+// RUN: vxc %s --action run-jit
+// CHECK-LABEL: func.func @main() -> i32
+// CHECK: call @"Vec::new$i32"() : () -> !llvm.struct<(ptr, i32, i32)>
+// CHECK: call @Vec$i32$push$i32(%{{.*}}, %{{.*}}) : (!llvm.ptr, i32) -> i32
+// CHECK: call @Vec$i32$push$i32(%{{.*}}, %{{.*}}) : (!llvm.ptr, i32) -> i32
+// CHECK: call @Vec$i32$push$i32(%{{.*}}, %{{.*}}) : (!llvm.ptr, i32) -> i32
+// CHECK: %[[V0:.*]] = call @Vec$i32$len$i32(%{{.*}}) : (!llvm.ptr) -> i32
+// CHECK: call @expect_eq$i32(%[[V0]], %{{.*}}, %{{.*}}) : (i32, i32, !llvm.struct<(struct<(ptr, i32, i32)>)>) -> i32
+// CHECK: %[[V1:.*]] = call @Vec$i32$get$i32(%{{.*}}, %{{.*}}) : (!llvm.ptr, i32) -> i32
+// CHECK: call @expect_eq$i32(%[[V1]], %{{.*}}, %{{.*}}) : (i32, i32, !llvm.struct<(struct<(ptr, i32, i32)>)>) -> i32
+// CHECK: %[[V2:.*]] = call @Vec$i32$get$i32(%{{.*}}, %{{.*}}) : (!llvm.ptr, i32) -> i32
+// CHECK: call @expect_eq$i32(%[[V2]], %{{.*}}, %{{.*}}) : (i32, i32, !llvm.struct<(struct<(ptr, i32, i32)>)>) -> i32
+// CHECK-LABEL: func.func @expect_eq$i32(%arg0: i32, %arg1: i32, %arg2: !llvm.struct<(struct<(ptr, i32, i32)>)>) -> i32
+// CHECK: call @i32$expect_eq(%{{.*}}, %{{.*}}, %{{.*}}) : (i32, i32, !llvm.struct<(struct<(ptr, i32, i32)>)>) -> i32
+// CHECK-LABEL: func.func @i32$expect_eq(%arg0: i32, %arg1: i32, %arg2: !llvm.struct<(struct<(ptr, i32, i32)>)>) -> i32
+// CHECK: arith.cmpi ne, %arg0, %arg1 : i32
+// CHECK-LABEL: func.func @Vec$i32$push$i32(%arg0: !llvm.ptr {llvm.noalias}, %arg1: i32) -> i32
+// CHECK: call @vec_grow(%{{.*}}, %{{.*}}, %{{.*}}, %{{.*}}) : (!llvm.ptr, i64, i64, i64) -> !llvm.ptr
+// CHECK-LABEL: func.func @Vec$i32$len$i32(%arg0: !llvm.ptr {llvm.readonly}) -> i32
+// CHECK: %[[V0:.*]] = llvm.getelementptr %{{.*}}, 1] : (!llvm.ptr) -> !llvm.ptr, !llvm.struct<(ptr, i32, i32)>
+// CHECK: %[[V1:.*]] = llvm.load %[[V0]] : !llvm.ptr -> i32
+// CHECK: return %[[V1]] : i32
+// CHECK-LABEL: func.func @Vec$i32$get$i32(%arg0: !llvm.ptr {llvm.readonly}, %arg1: i32) -> i32
+// CHECK: call @vec_check_index(%{{.*}}, %{{.*}}) : (i64, i64) -> i32
+import std::vec;
+import std::googletest;
+
+fn main() -> i32 {
+  let mut v: Vec<i32> = Vec<i32>::new();
+  v.push(10);
+  v.push(20);
+  v.push(30);
+  expect_eq(v.len(), 3);
+  expect_eq(v.get(0), 10);
+  expect_eq(v.get(2), 30);
+  return 0;
+}

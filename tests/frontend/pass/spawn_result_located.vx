@@ -1,0 +1,33 @@
+//===- spawn_result_located.vx - Vx Compiler ---------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s
+//
+// A device kernel's result is *located* on that device: a `spawn on(D)` whose body
+// yields a bare value `v` has type `Pinned<v, D>`, not `v`. So it matches a Pinned
+// return annotation directly (and reading it elsewhere would require a transfer).
+// This only type-checks because the spawn result is wrapped in Pinned.
+
+fn make() -> Pinned<i32, Topology::NPU[0]> {
+  spawn on(Topology::NPU[0]) {
+    5
+  }
+}
+
+fn main() -> i32 {
+  return 0;
+}
+
+// CHECK-LABEL: func.func @main() -> i32
+// CHECK: %[[V0:.*]] = arith.constant 0 : i32
+// CHECK: return %[[V0]] : i32
+// CHECK-LABEL: func.func @make() -> i32
+// CHECK: %[[R:.*]] = vx.spawn topology(100) {
+// CHECK: %[[C:.*]] = arith.constant 5 : i32
+// CHECK: vx.yield %[[C]] : i32
+// CHECK: } : i32
+// CHECK: return %[[R]] : i32

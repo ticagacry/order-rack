@@ -1,0 +1,681 @@
+//===- cpu_fusion_overhead.vx ------------------------------*- Vx -*-===//
+
+import std::time;
+extern "C" {
+
+}
+
+fn run_benchmark_128() -> i32 {
+  let mut a = unsafe { Tensor<f32, [128, 128]>::uninit() };
+  let mut b = unsafe { Tensor<f32, [128, 128]>::uninit() };
+  let mut bias = unsafe { Tensor<f32, [128, 128]>::uninit() };
+  let mut out_unfused = unsafe { Tensor<f32, [128, 128]>::uninit() };
+  let mut out_fused = unsafe { Tensor<f32, [128, 128]>::uninit() };
+
+  for i in 0..128 {
+    for j in 0..128 {
+      let sum_idx = i + j;
+      if sum_idx == 0 {
+        a[i][j] = 1.0;
+        bias[i][j] = 0.0 - 150.0;
+      } else {
+        a[i][j] = 0.0 - 1.0;
+        bias[i][j] = 50.0;
+      }
+      b[i][j] = 1.0;
+      out_unfused[i][j] = 0.0;
+      out_fused[i][j] = 0.0;
+    }
+  }
+
+  let mut temp_matmul = unsafe { Tensor<f32, [128, 128]>::uninit() };
+  let mut temp_bias = unsafe { Tensor<f32, [128, 128]>::uninit() };
+
+  unsafe {
+    // Warmup Unfused immediately before benchmark
+    for i in 0..128 {
+      for j in 0..128 {
+        temp_matmul[i][j] = 0.0;
+        for k in 0..128 {
+          temp_matmul[i][j] += a[i][k] * b[k][j];
+        }
+      }
+    }
+    for i in 0..128 {
+      for j in 0..128 {
+        temp_bias[i][j] = temp_matmul[i][j] + bias[i][j];
+      }
+    }
+    for i in 0..128 {
+      for j in 0..128 {
+        let val = temp_bias[i][j];
+        if val > 0.0 {
+          out_unfused[i][j] = val;
+        } else {
+          out_unfused[i][j] = 0.0;
+        }
+      }
+    }
+
+    // Benchmark Unfused
+    let t1 = Instant::now();
+    for _iter in 0..10 {
+      for i in 0..128 {
+        for j in 0..128 {
+          temp_matmul[i][j] = 0.0;
+          for k in 0..128 {
+            temp_matmul[i][j] += a[i][k] * b[k][j];
+          }
+        }
+      }
+      for i in 0..128 {
+        for j in 0..128 {
+          temp_bias[i][j] = temp_matmul[i][j] + bias[i][j];
+        }
+      }
+      for i in 0..128 {
+        for j in 0..128 {
+          let val = temp_bias[i][j];
+          if val > 0.0 {
+            out_unfused[i][j] = val;
+          } else {
+            out_unfused[i][j] = 0.0;
+          }
+        }
+      }
+    }
+    let t2 = Instant::now();
+    let time_unfused = (t2 - t1).as_secs_f32();
+
+    // Warmup Fused immediately before benchmark
+    for i in 0..128 {
+      for j in 0..128 {
+        let mut sum = 0.0;
+        for k in 0..128 {
+          sum += a[i][k] * b[k][j];
+        }
+        sum += bias[i][j];
+        if sum > 0.0 {
+          out_fused[i][j] = sum;
+        } else {
+          out_fused[i][j] = 0.0;
+        }
+      }
+    }
+
+    // Benchmark Fused
+    let t3 = Instant::now();
+    for _iter in 0..10 {
+      for i in 0..128 {
+        for j in 0..128 {
+          let mut sum = 0.0;
+          for k in 0..128 {
+            sum += a[i][k] * b[k][j];
+          }
+          sum += bias[i][j];
+          if sum > 0.0 {
+            out_fused[i][j] = sum;
+          } else {
+            out_fused[i][j] = 0.0;
+          }
+        }
+      }
+    }
+    let t4 = Instant::now();
+    let time_fused = (t4 - t3).as_secs_f32();
+
+    bench_report("cpu_fusion_128_unfused", "seconds", time_unfused);
+    bench_report("cpu_fusion_128_fused", "seconds", time_fused);
+  }
+
+  // Verification
+  for i in 0..128 {
+    for j in 0..128 {
+      assert(out_unfused[i][j] == out_fused[i][j],
+      "Mismatch between fused and unfused CPU results");
+    }
+  }
+
+  return 0;
+}
+
+fn run_benchmark_256() -> i32 {
+  let mut a = unsafe { Tensor<f32, [256, 256]>::uninit() };
+  let mut b = unsafe { Tensor<f32, [256, 256]>::uninit() };
+  let mut bias = unsafe { Tensor<f32, [256, 256]>::uninit() };
+  let mut out_unfused = unsafe { Tensor<f32, [256, 256]>::uninit() };
+  let mut out_fused = unsafe { Tensor<f32, [256, 256]>::uninit() };
+
+  for i in 0..256 {
+    for j in 0..256 {
+      let sum_idx = i + j;
+      if sum_idx == 0 {
+        a[i][j] = 1.0;
+        bias[i][j] = 0.0 - 150.0;
+      } else {
+        a[i][j] = 0.0 - 1.0;
+        bias[i][j] = 50.0;
+      }
+      b[i][j] = 1.0;
+      out_unfused[i][j] = 0.0;
+      out_fused[i][j] = 0.0;
+    }
+  }
+
+  let mut temp_matmul = unsafe { Tensor<f32, [256, 256]>::uninit() };
+  let mut temp_bias = unsafe { Tensor<f32, [256, 256]>::uninit() };
+
+  unsafe {
+    // Warmup Unfused immediately before benchmark
+    for i in 0..256 {
+      for j in 0..256 {
+        temp_matmul[i][j] = 0.0;
+        for k in 0..256 {
+          temp_matmul[i][j] += a[i][k] * b[k][j];
+        }
+      }
+    }
+    for i in 0..256 {
+      for j in 0..256 {
+        temp_bias[i][j] = temp_matmul[i][j] + bias[i][j];
+      }
+    }
+    for i in 0..256 {
+      for j in 0..256 {
+        let val = temp_bias[i][j];
+        if val > 0.0 {
+          out_unfused[i][j] = val;
+        } else {
+          out_unfused[i][j] = 0.0;
+        }
+      }
+    }
+
+    // Benchmark Unfused
+    let t1 = Instant::now();
+    for _iter in 0..10 {
+      for i in 0..256 {
+        for j in 0..256 {
+          temp_matmul[i][j] = 0.0;
+          for k in 0..256 {
+            temp_matmul[i][j] += a[i][k] * b[k][j];
+          }
+        }
+      }
+      for i in 0..256 {
+        for j in 0..256 {
+          temp_bias[i][j] = temp_matmul[i][j] + bias[i][j];
+        }
+      }
+      for i in 0..256 {
+        for j in 0..256 {
+          let val = temp_bias[i][j];
+          if val > 0.0 {
+            out_unfused[i][j] = val;
+          } else {
+            out_unfused[i][j] = 0.0;
+          }
+        }
+      }
+    }
+    let t2 = Instant::now();
+    let time_unfused = (t2 - t1).as_secs_f32();
+
+    // Warmup Fused immediately before benchmark
+    for i in 0..256 {
+      for j in 0..256 {
+        let mut sum = 0.0;
+        for k in 0..256 {
+          sum += a[i][k] * b[k][j];
+        }
+        sum += bias[i][j];
+        if sum > 0.0 {
+          out_fused[i][j] = sum;
+        } else {
+          out_fused[i][j] = 0.0;
+        }
+      }
+    }
+
+    // Benchmark Fused
+    let t3 = Instant::now();
+    for _iter in 0..10 {
+      for i in 0..256 {
+        for j in 0..256 {
+          let mut sum = 0.0;
+          for k in 0..256 {
+            sum += a[i][k] * b[k][j];
+          }
+          sum += bias[i][j];
+          if sum > 0.0 {
+            out_fused[i][j] = sum;
+          } else {
+            out_fused[i][j] = 0.0;
+          }
+        }
+      }
+    }
+    let t4 = Instant::now();
+    let time_fused = (t4 - t3).as_secs_f32();
+
+    bench_report("cpu_fusion_256_unfused", "seconds", time_unfused);
+    bench_report("cpu_fusion_256_fused", "seconds", time_fused);
+  }
+
+  // Verification
+  for i in 0..256 {
+    for j in 0..256 {
+      assert(out_unfused[i][j] == out_fused[i][j],
+      "Mismatch between fused and unfused CPU results");
+    }
+  }
+
+  return 0;
+}
+
+fn run_benchmark_512() -> i32 {
+  let mut a = unsafe { Tensor<f32, [512, 512]>::uninit() };
+  let mut b = unsafe { Tensor<f32, [512, 512]>::uninit() };
+  let mut bias = unsafe { Tensor<f32, [512, 512]>::uninit() };
+  let mut out_unfused = unsafe { Tensor<f32, [512, 512]>::uninit() };
+  let mut out_fused = unsafe { Tensor<f32, [512, 512]>::uninit() };
+
+  for i in 0..512 {
+    for j in 0..512 {
+      let sum_idx = i + j;
+      if sum_idx == 0 {
+        a[i][j] = 1.0;
+        bias[i][j] = 0.0 - 150.0;
+      } else {
+        a[i][j] = 0.0 - 1.0;
+        bias[i][j] = 50.0;
+      }
+      b[i][j] = 1.0;
+      out_unfused[i][j] = 0.0;
+      out_fused[i][j] = 0.0;
+    }
+  }
+
+  let mut temp_matmul = unsafe { Tensor<f32, [512, 512]>::uninit() };
+  let mut temp_bias = unsafe { Tensor<f32, [512, 512]>::uninit() };
+
+  unsafe {
+    // Warmup Unfused immediately before benchmark
+    for i in 0..512 {
+      for j in 0..512 {
+        temp_matmul[i][j] = 0.0;
+        for k in 0..512 {
+          temp_matmul[i][j] += a[i][k] * b[k][j];
+        }
+      }
+    }
+    for i in 0..512 {
+      for j in 0..512 {
+        temp_bias[i][j] = temp_matmul[i][j] + bias[i][j];
+      }
+    }
+    for i in 0..512 {
+      for j in 0..512 {
+        let val = temp_bias[i][j];
+        if val > 0.0 {
+          out_unfused[i][j] = val;
+        } else {
+          out_unfused[i][j] = 0.0;
+        }
+      }
+    }
+
+    // Benchmark Unfused
+    let t1 = Instant::now();
+    for _iter in 0..10 {
+      for i in 0..512 {
+        for j in 0..512 {
+          temp_matmul[i][j] = 0.0;
+          for k in 0..512 {
+            temp_matmul[i][j] += a[i][k] * b[k][j];
+          }
+        }
+      }
+      for i in 0..512 {
+        for j in 0..512 {
+          temp_bias[i][j] = temp_matmul[i][j] + bias[i][j];
+        }
+      }
+      for i in 0..512 {
+        for j in 0..512 {
+          let val = temp_bias[i][j];
+          if val > 0.0 {
+            out_unfused[i][j] = val;
+          } else {
+            out_unfused[i][j] = 0.0;
+          }
+        }
+      }
+    }
+    let t2 = Instant::now();
+    let time_unfused = (t2 - t1).as_secs_f32();
+
+    // Warmup Fused immediately before benchmark
+    for i in 0..512 {
+      for j in 0..512 {
+        let mut sum = 0.0;
+        for k in 0..512 {
+          sum += a[i][k] * b[k][j];
+        }
+        sum += bias[i][j];
+        if sum > 0.0 {
+          out_fused[i][j] = sum;
+        } else {
+          out_fused[i][j] = 0.0;
+        }
+      }
+    }
+
+    // Benchmark Fused
+    let t3 = Instant::now();
+    for _iter in 0..10 {
+      for i in 0..512 {
+        for j in 0..512 {
+          let mut sum = 0.0;
+          for k in 0..512 {
+            sum += a[i][k] * b[k][j];
+          }
+          sum += bias[i][j];
+          if sum > 0.0 {
+            out_fused[i][j] = sum;
+          } else {
+            out_fused[i][j] = 0.0;
+          }
+        }
+      }
+    }
+    let t4 = Instant::now();
+    let time_fused = (t4 - t3).as_secs_f32();
+
+    bench_report("cpu_fusion_512_unfused", "seconds", time_unfused);
+    bench_report("cpu_fusion_512_fused", "seconds", time_fused);
+  }
+
+  // Verification
+  for i in 0..512 {
+    for j in 0..512 {
+      assert(out_unfused[i][j] == out_fused[i][j],
+      "Mismatch between fused and unfused CPU results");
+    }
+  }
+
+  return 0;
+}
+
+fn run_benchmark_1024() -> i32 {
+  let mut a = unsafe { Tensor<f32, [1024, 1024]>::uninit() };
+  let mut b = unsafe { Tensor<f32, [1024, 1024]>::uninit() };
+  let mut bias = unsafe { Tensor<f32, [1024, 1024]>::uninit() };
+  let mut out_unfused = unsafe { Tensor<f32, [1024, 1024]>::uninit() };
+  let mut out_fused = unsafe { Tensor<f32, [1024, 1024]>::uninit() };
+
+  for i in 0..1024 {
+    for j in 0..1024 {
+      let sum_idx = i + j;
+      if sum_idx == 0 {
+        a[i][j] = 1.0;
+        bias[i][j] = 0.0 - 150.0;
+      } else {
+        a[i][j] = 0.0 - 1.0;
+        bias[i][j] = 50.0;
+      }
+      b[i][j] = 1.0;
+      out_unfused[i][j] = 0.0;
+      out_fused[i][j] = 0.0;
+    }
+  }
+
+  let mut temp_matmul = unsafe { Tensor<f32, [1024, 1024]>::uninit() };
+  let mut temp_bias = unsafe { Tensor<f32, [1024, 1024]>::uninit() };
+
+  unsafe {
+    // Warmup Unfused immediately before benchmark
+    for i in 0..1024 {
+      for j in 0..1024 {
+        temp_matmul[i][j] = 0.0;
+        for k in 0..1024 {
+          temp_matmul[i][j] += a[i][k] * b[k][j];
+        }
+      }
+    }
+    for i in 0..1024 {
+      for j in 0..1024 {
+        temp_bias[i][j] = temp_matmul[i][j] + bias[i][j];
+      }
+    }
+    for i in 0..1024 {
+      for j in 0..1024 {
+        let val = temp_bias[i][j];
+        if val > 0.0 {
+          out_unfused[i][j] = val;
+        } else {
+          out_unfused[i][j] = 0.0;
+        }
+      }
+    }
+
+    // Benchmark Unfused
+    let t1 = Instant::now();
+    for _iter in 0..10 {
+      for i in 0..1024 {
+        for j in 0..1024 {
+          temp_matmul[i][j] = 0.0;
+          for k in 0..1024 {
+            temp_matmul[i][j] += a[i][k] * b[k][j];
+          }
+        }
+      }
+      for i in 0..1024 {
+        for j in 0..1024 {
+          temp_bias[i][j] = temp_matmul[i][j] + bias[i][j];
+        }
+      }
+      for i in 0..1024 {
+        for j in 0..1024 {
+          let val = temp_bias[i][j];
+          if val > 0.0 {
+            out_unfused[i][j] = val;
+          } else {
+            out_unfused[i][j] = 0.0;
+          }
+        }
+      }
+    }
+    let t2 = Instant::now();
+    let time_unfused = (t2 - t1).as_secs_f32();
+
+    // Warmup Fused immediately before benchmark
+    for i in 0..1024 {
+      for j in 0..1024 {
+        let mut sum = 0.0;
+        for k in 0..1024 {
+          sum += a[i][k] * b[k][j];
+        }
+        sum += bias[i][j];
+        if sum > 0.0 {
+          out_fused[i][j] = sum;
+        } else {
+          out_fused[i][j] = 0.0;
+        }
+      }
+    }
+
+    // Benchmark Fused
+    let t3 = Instant::now();
+    for _iter in 0..10 {
+      for i in 0..1024 {
+        for j in 0..1024 {
+          let mut sum = 0.0;
+          for k in 0..1024 {
+            sum += a[i][k] * b[k][j];
+          }
+          sum += bias[i][j];
+          if sum > 0.0 {
+            out_fused[i][j] = sum;
+          } else {
+            out_fused[i][j] = 0.0;
+          }
+        }
+      }
+    }
+    let t4 = Instant::now();
+    let time_fused = (t4 - t3).as_secs_f32();
+
+    bench_report("cpu_fusion_1024_unfused", "seconds", time_unfused);
+    bench_report("cpu_fusion_1024_fused", "seconds", time_fused);
+  }
+
+  // Verification
+  for i in 0..1024 {
+    for j in 0..1024 {
+      assert(out_unfused[i][j] == out_fused[i][j],
+      "Mismatch between fused and unfused CPU results");
+    }
+  }
+
+  return 0;
+}
+
+fn run_benchmark_2048() -> i32 {
+  let mut a = unsafe { Tensor<f32, [2048, 2048]>::uninit() };
+  let mut b = unsafe { Tensor<f32, [2048, 2048]>::uninit() };
+  let mut bias = unsafe { Tensor<f32, [2048, 2048]>::uninit() };
+  let mut out_unfused = unsafe { Tensor<f32, [2048, 2048]>::uninit() };
+  let mut out_fused = unsafe { Tensor<f32, [2048, 2048]>::uninit() };
+
+  for i in 0..2048 {
+    for j in 0..2048 {
+      let sum_idx = i + j;
+      if sum_idx == 0 {
+        a[i][j] = 1.0;
+        bias[i][j] = 0.0 - 150.0;
+      } else {
+        a[i][j] = 0.0 - 1.0;
+        bias[i][j] = 50.0;
+      }
+      b[i][j] = 1.0;
+      out_unfused[i][j] = 0.0;
+      out_fused[i][j] = 0.0;
+    }
+  }
+
+  let mut temp_matmul = unsafe { Tensor<f32, [2048, 2048]>::uninit() };
+  let mut temp_bias = unsafe { Tensor<f32, [2048, 2048]>::uninit() };
+
+  unsafe {
+    // Warmup Unfused immediately before benchmark
+    for i in 0..2048 {
+      for j in 0..2048 {
+        temp_matmul[i][j] = 0.0;
+        for k in 0..2048 {
+          temp_matmul[i][j] += a[i][k] * b[k][j];
+        }
+      }
+    }
+    for i in 0..2048 {
+      for j in 0..2048 {
+        temp_bias[i][j] = temp_matmul[i][j] + bias[i][j];
+      }
+    }
+    for i in 0..2048 {
+      for j in 0..2048 {
+        let val = temp_bias[i][j];
+        if val > 0.0 {
+          out_unfused[i][j] = val;
+        } else {
+          out_unfused[i][j] = 0.0;
+        }
+      }
+    }
+
+    // Benchmark Unfused
+    let t1 = Instant::now();
+    for _iter in 0..10 {
+      for i in 0..2048 {
+        for j in 0..2048 {
+          temp_matmul[i][j] = 0.0;
+          for k in 0..2048 {
+            temp_matmul[i][j] += a[i][k] * b[k][j];
+          }
+        }
+      }
+      for i in 0..2048 {
+        for j in 0..2048 {
+          temp_bias[i][j] = temp_matmul[i][j] + bias[i][j];
+        }
+      }
+      for i in 0..2048 {
+        for j in 0..2048 {
+          let val = temp_bias[i][j];
+          if val > 0.0 {
+            out_unfused[i][j] = val;
+          } else {
+            out_unfused[i][j] = 0.0;
+          }
+        }
+      }
+    }
+    let t2 = Instant::now();
+    let time_unfused = (t2 - t1).as_secs_f32();
+
+    // Warmup Fused immediately before benchmark
+    for i in 0..2048 {
+      for j in 0..2048 {
+        let mut sum = 0.0;
+        for k in 0..2048 {
+          sum += a[i][k] * b[k][j];
+        }
+        sum += bias[i][j];
+        if sum > 0.0 {
+          out_fused[i][j] = sum;
+        } else {
+          out_fused[i][j] = 0.0;
+        }
+      }
+    }
+
+    // Benchmark Fused
+    let t3 = Instant::now();
+    for _iter in 0..10 {
+      for i in 0..2048 {
+        for j in 0..2048 {
+          let mut sum = 0.0;
+          for k in 0..2048 {
+            sum += a[i][k] * b[k][j];
+          }
+          sum += bias[i][j];
+          if sum > 0.0 {
+            out_fused[i][j] = sum;
+          } else {
+            out_fused[i][j] = 0.0;
+          }
+        }
+      }
+    }
+    let t4 = Instant::now();
+    let time_fused = (t4 - t3).as_secs_f32();
+
+    bench_report("cpu_fusion_2048_unfused", "seconds", time_unfused);
+    bench_report("cpu_fusion_2048_fused", "seconds", time_fused);
+  }
+
+  // Verification
+  for i in 0..2048 {
+    for j in 0..2048 {
+      assert(out_unfused[i][j] == out_fused[i][j],
+      "Mismatch between fused and unfused CPU results");
+    }
+  }
+
+  return 0;
+}
+
+fn main() -> i32 {
+  run_benchmark_128();
+  return 0;
+}

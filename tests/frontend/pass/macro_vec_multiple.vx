@@ -1,0 +1,23 @@
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s # flat-codegen
+// CHECK-LABEL: func.func @main() -> i32
+// CHECK: call @"Vec::new$i32"() : () -> !llvm.struct<(ptr, i32, i32)>
+// CHECK: call @ref$mut$Vec$i32$push$i32(%{{.*}}, %{{.*}}) : (!llvm.ptr, i32) -> i32
+// CHECK: call @ref$mut$Vec$i32$push$i32(%{{.*}}, %{{.*}}) : (!llvm.ptr, i32) -> i32
+// CHECK: call @ref$mut$Vec$i32$push$i32(%{{.*}}, %{{.*}}) : (!llvm.ptr, i32) -> i32
+// CHECK: call @Vec$i32$get$i32(%{{.*}}, %{{.*}}) : (!llvm.ptr, i32) -> i32
+// CHECK: call @Vec$i32$get$i32(%{{.*}}, %{{.*}}) : (!llvm.ptr, i32) -> i32
+// CHECK: call @Vec$i32$get$i32(%{{.*}}, %{{.*}}) : (!llvm.ptr, i32) -> i32
+// CHECK-LABEL: func.func @ref$mut$Vec$i32$push$i32(%arg0: !llvm.ptr {llvm.noalias}, %arg1: i32) -> i32
+// CHECK: call @vec_grow(%{{.*}}, %{{.*}}, %{{.*}}, %{{.*}}) : (!llvm.ptr, i64, i64, i64) -> !llvm.ptr
+// CHECK-LABEL: func.func @Vec$i32$get$i32(%arg0: !llvm.ptr {llvm.readonly}, %arg1: i32) -> i32
+// CHECK: call @vec_check_index(%{{.*}}, %{{.*}}) : (i64, i64) -> i32
+import std::vec;
+
+fn main() -> i32 {
+  let mut v : Vec<i32> = vec![ 10, 20, 30 ];
+  assert(v.len == 3);
+  assert(v[0] == 10);
+  assert(v[1] == 20);
+  assert(v[2] == 30);
+  return 0;
+}

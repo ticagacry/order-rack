@@ -1,0 +1,28 @@
+// RUN: vxc %s 2>&1 | FileCheck %s
+// A condition the prover cannot reason about is ignored, with a warning that says so. A call it
+// knows nothing about, `cos(1)` or `abs(-5)`, is an unknown value, which it can reason about; a
+// gradient it cannot.
+// CHECK: Warning at {{.*}}perm_unsupported_fail.vx:23:3: the prover ignores a condition here: it cannot reason about a `Grad` expression
+// CHECK-NOT: cannot reason about
+
+fn test_group2_2(X : i32) -> i32
+requires cos
+(1) == 0 ensures return == X {
+  return X;
+}
+
+fn test_group2_3(X : i32) -> i32
+requires abs
+(-5) <= 0 ensures return == X {
+  return X;
+}
+
+fn test_group3_4(X : i32) -> i32
+requires grad
+(f) == Topology::NPU[0] ensures return == X {
+  return X;
+}
+
+fn main() -> i32 {
+  return 0;
+}

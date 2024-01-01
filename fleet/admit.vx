@@ -1,0 +1,122 @@
+//===- admit.vx - reference inference admission program ---------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// The reference admission program: does one serving configuration fit one SKU?
+//
+//   vxc --machine fleet/h100-sxm.vx fleet/admit.vx --diagnostics-json cell.json
+//
+// This file is *never edited* to change SKU -- that is the claim. It is edited
+// only to change the model configuration, in the single `main` call below. One
+// (config, SKU) pair is one compile is one matrix cell.
+//
+// The three residents of device memory during decode, each derived from the
+// configuration by const-generic arithmetic rather than written as a literal:
+//
+//   weights      (2 * VOCAB + LAYERS * (2 * DIM + 2 * KVDIM + 3 * FFN)) * DIM / TP
+//   KV cache     2 * LAYERS * BATCH * CTX * KVDIM / TP   (K and V)
+//   activations  STEP * DIM
+//
+// where DIM = HEADS * HDIM and KVDIM = KVHEADS * HDIM.
+//
+// The weights are the whole checkpoint: the embedding table and the output
+// layer (VOCAB * DIM each), and per layer the attention projections (Q and O
+// are DIM * DIM, K and V are DIM * KVDIM) and a gated MLP of width FFN (gate,
+// up and down, DIM * FFN each). Norms and biases are left out; they are under
+// 0.1%. This gives each Qwen2.5 checkpoint's size to within 0.1%, where the
+// 12 * LAYERS * DIM^2 an earlier version used gave 57% of the 7B's and 61% of
+// the 32B's. A model whose output layer is its embedding table stores that
+// table once: halve VOCAB for it.
+//
+// STEP is how many tokens one step works on. A serving engine bounds it: vLLM's
+// `max_num_batched_tokens` is 16384 by default. An earlier version used
+// BATCH * CTX, as if every token of every request were in the step at once,
+// and rejected configurations vLLM serves. Set STEP to the smaller of the two.
+//
+// KVHEADS IS SEPARATE FROM HEADS, AND THAT IS THE WHOLE POINT. Every current
+// production model uses grouped-query attention: Llama-3.1-70B has 64 query
+// heads but only 8 KV heads, so its KV cache is 8x smaller than a
+// multi-head-attention model of the same shape. Deriving the KV cache from
+// HEADS -- as an earlier version of this file did -- overestimates it 8x, which
+// at 32k context is an 80 GiB error on a single GPU: enough to reject every SKU
+// in the fleet for a configuration that comfortably fits an H200. Set KVHEADS
+// from the checkpoint's `num_key_value_heads`; set it equal to HEADS only for a
+// genuine MHA model.
+//
+// Every dimension below is that arithmetic, which is
+// the point: the capacity check const-folds it and reports a verdict against
+// the real number. (It did not, until the fix this program's first draft
+// exposed -- arithmetic dims silently reported "unverified".)
+//
+// Element type is f16 throughout. An fp8 variant is a one-token change to
+// `f8e4m3` (#280) and roughly halves the resident set; that is a second row of
+// the matrix, not a second program.
+//
+// ---------------------------------------------------------------------------
+// THE RESIDENT-SET MODELLING RULE -- read before editing:
+//
+// The cumulative working-set check (E6010) takes the *peak* of the tiles that
+// are resident at once in a space, over one function, and resets at each
+// function boundary. Two things follow, and this file depends on both.
+//
+// All three residents must be placed in ONE function. An earlier draft placed
+// each tensor in its own helper, and a configuration needing 100 GiB of
+// residents on an 80 GiB card compiled as **admitted** -- a false accept,
+// because no single tensor exceeded capacity and nothing brought them
+// together. A caller's tile is still not counted against a callee's
+// placements, so splitting these across functions silently disables the check
+// most operator-relevant rejections depend on.
+//
+// And all three must be *read* after the last is placed. Peak means resident
+// at once, and a tile is resident until its last reader: three tensors that
+// are transferred in and never touched are released where they are made, and
+// the peak is the largest of them rather than their sum. Placement declares
+// where a tensor lives, not for how long. The read below is what says these
+// are held together, which is also what the serving step does.
+// ---------------------------------------------------------------------------
+
+// One serving configuration, one verdict. Every resident is placed here so the
+// working-set check sees them together.
+fn admit<const LAYERS : i32, const HEADS : i32, const KVHEADS : i32, const HDIM : i32, const FFN : i32, const VOCAB : i32, const CTX : i32, const BATCH : i32, const STEP : i32, const TP : i32>() -> i32 {
+  // Weights: the parameter matrices, resident for the whole run. Sharded across
+  // TP ranks, so the per-GPU share is 1/TP of the total.
+  let w : Tensor<f16, [(2 * VOCAB + LAYERS * (2 * HEADS * HDIM + 2 * KVHEADS * HDIM + 3 * FFN)) / TP, HEADS * HDIM]> = Tensor<f16>([(2 * VOCAB + LAYERS * (2 * HEADS * HDIM + 2 * KVHEADS * HDIM + 3 * FFN)) / TP, HEADS * HDIM]);
+  let _weights = transfer(w, Memory::HBM);
+
+  // KV cache: K and V per layer, growing with batch x context, and sized by the
+  // *KV* head count (KVHEADS), not the query head count. This is what makes
+  // long-context serving a capacity problem rather than a compute one, and what
+  // most admission verdicts turn on.
+  let kv : Tensor<f16, [2 * LAYERS * BATCH * CTX / TP, KVHEADS * HDIM]> = Tensor<f16>([2 * LAYERS * BATCH * CTX / TP, KVHEADS * HDIM]);
+  let _kv_cache = transfer(kv, Memory::HBM);
+
+  // Activations: the working tensor for the tokens of the current step.
+  let a : Tensor<f16, [STEP, HEADS * HDIM]> = Tensor<f16>([STEP, HEADS * HDIM]);
+  let _activations = transfer(a, Memory::HBM);
+
+  // The step reads all three together, which is what makes them co-resident.
+  // Placement alone does not: a tile's life runs to its last reader, so three
+  // tensors nobody reads are released where they are made and the peak is the
+  // largest of them rather than their sum. The serving step this configuration is
+  // sized for holds weights, cache and activations at once, and says so here.
+  //
+  // Read back to the host rather than through a device call, because a host caller
+  // cannot see HBM -- passing a placed tensor to one is the visibility error, not a
+  // read. The host declares no capacity, so these add no residency of their own.
+  let _rw = transfer(_weights, Memory::CPU_DRAM);
+  let _rk = transfer(_kv_cache, Memory::CPU_DRAM);
+  let _ra = transfer(_activations, Memory::CPU_DRAM);
+  return 0;
+}
+
+fn main() -> i32 {
+  // Configuration under test: Llama-3.1-70B (80 layers, 64 query heads and
+  // 8 KV heads x 128 = 8192 hidden, MLP width 28672, vocabulary 128256),
+  // 4096-token context, batch 1, so 4096 tokens a step, no tensor parallelism.
+  //
+  //   admit<LAYERS, HEADS, KVHEADS, HDIM, FFN, VOCAB, CTX, BATCH, STEP, TP>
+  return admit<80, 64, 8, 128, 28672, 128256, 4096, 1, 4096, 1>();
+}

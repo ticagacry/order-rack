@@ -1,0 +1,22 @@
+//===- verified_stripping.vx ---------------------------------*- Vx -*-===//
+// RUN: not vxc %s 2>&1 | FileCheck %s
+// CHECK: Type mismatch in argument 1 for function 'requires_unverified'.
+// CHECK-SAME: Expected Tensor<f32, [10, 10]>, got Verified<Tensor<f32, [10, 10]>>
+
+fn requires_unverified(x : Tensor<f32, [ 10, 10 ]>) -> i32 {
+  return 0;
+}
+
+fn test() -> i32 {
+  let unverified : Tensor<f32, [ 10, 10 ]> = unsafe {
+    Tensor<f32, [10, 10]>::uninit()
+  };
+  let verified : Verified<Tensor<f32, [ 10, 10 ]>> = Verified(unverified);
+  // Verified wrappers must be explicitly unpacked, they do not implicitly
+  // coerce down to unverified equivalents
+  return requires_unverified(verified);
+}
+
+fn main() -> i32 {
+  return test();
+}

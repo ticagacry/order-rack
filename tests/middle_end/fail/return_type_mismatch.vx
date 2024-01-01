@@ -1,0 +1,10 @@
+// RUN: not vxc %s 2>&1 | FileCheck %s
+// CHECK: Type mismatch on return. Expected i32, got MyStruct
+// None)
+struct MyStruct {
+  a : i32
+} fn main() -> i32 {
+  return MyStruct {
+    a : 1
+  };
+}

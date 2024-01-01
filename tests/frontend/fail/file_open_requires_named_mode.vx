@@ -1,0 +1,20 @@
+//===- file_open_requires_named_mode.vx - Vx Compiler ----------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: not vxc %s --action emit-mlir 2>&1 | FileCheck %s
+// File::open accepts named modes, not raw integer values.
+// CHECK: Error[E3003]{{.*}}'File::open'. Expected OpenMode, got i32
+import std::fs;
+import std::string;
+
+fn open_with_a_number(files : &Files, path : &String) -> void {
+  let _file = File::open(files, path, 3);
+}
+
+fn main() -> i32 {
+  return 0;
+}

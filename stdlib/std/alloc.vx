@@ -1,0 +1,44 @@
+//===- alloc.vx - Vx Compiler ----------------------------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// Heap memory for Vx code. Each function is one `vx` op, and the compiler picks the C function
+// for the target. So this module names no C function, and a program can declare C's `malloc`
+// itself and still use the library. C's own functions are in `std::libc`.
+//===----------------------------------------------------------------------===//
+
+/// `bytes` of uninitialised host memory at `align`, a power of two, or null when there is none.
+pub fn alloc(bytes : i64, align : i64) -> *mut i8 {
+  return unsafe { mlir!( inputs : (%n = bytes : i64, %a = align : i64), returns : *mut i8, dialects : ["vx"]) {
+      %p = vx.heap_alloc %n, %a {
+        topology = 0 : i32
+      } : !llvm.ptr
+      macro.yield %p : !llvm.ptr
+    } };
+}
+
+/// The block at `p`, of `old_bytes`, resized to `new_bytes`, with its contents and its
+/// alignment. Null when there is no memory, and then `p` is still valid. A null `p` makes a new
+/// block. Unsafe because `p` must be null or a block from `alloc` or `grow` that is not freed.
+pub unsafe fn grow(p : *mut i8, old_bytes : i64, new_bytes : i64, align : i64) -> *mut i8 {
+  return unsafe { mlir!( inputs : (%p = p : !llvm.ptr, %o = old_bytes : i64, %n = new_bytes : i64, %a = align : i64), returns : *mut i8, dialects : ["vx"]) {
+      %q = vx.heap_grow %p, %o, %n, %a {
+        topology = 0 : i32
+      } : !llvm.ptr
+      macro.yield %q : !llvm.ptr
+    } };
+}
+
+/// Gives back a block from `alloc` or `grow`, with the alignment it was made with. Null is a
+/// no-op. Unsafe because a second free of one block, or a free of other memory, breaks the heap.
+pub unsafe fn dealloc(p : *mut i8, align : i64) -> void {
+  unsafe { mlir!( inputs : (%p = p : !llvm.ptr, %a = align : i64), dialects : ["vx"]) {
+      vx.heap_free %p, %a {
+        topology = 0 : i32
+      } : !llvm.ptr
+      macro.yield
+    } };
+}

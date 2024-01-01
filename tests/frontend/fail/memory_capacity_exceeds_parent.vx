@@ -1,0 +1,23 @@
+//===- memory_capacity_exceeds_parent.vx - Vx Compiler ----------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// A sub-space cannot be larger than the space that contains it (E6007).
+//
+// RUN: not vxc %s 2>&1 | FileCheck %s
+
+Memory SmemBlk {
+  capacity: 228 KiB
+}
+Memory TooBig {
+  within: Memory::SmemBlk, capacity: 512 KiB
+}
+
+fn main() -> i32 {
+  return 0;
+}
+
+// CHECK: E6007

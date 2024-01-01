@@ -1,0 +1,18 @@
+//===- math_core.vx - Vx Compiler --------------------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s
+// A nested module's functions are emitted under their own names.
+// CHECK-DAG: arith.subf
+// CHECK-DAG: arith.mulf
+pub fn multiply(a : f32, b : f32) -> f32 {
+  return a * b;
+}
+
+pub fn subtract(a : f32, b : f32) -> f32 {
+  return a - b;
+}

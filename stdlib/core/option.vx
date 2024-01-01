@@ -1,0 +1,381 @@
+//===- option.vx - Vx Standard Library ----------------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// `Option<T>`, for a value that may be absent.
+//
+// Moved here from `std::option`, unchanged apart from the extra methods below and the
+// removal of an `import std::alloc` that nothing in the file used. It belongs in `core`
+// because it needs no allocator and no operating system: it is one enum and a handful of
+// matches, and the rest of `core` is written against it -- `Iterator::next` returns one,
+// and so will every `checked_` method in `core::num`.
+//
+// `ok_or`, `ok_or_else` and `transpose` are here in spirit but live in `core::result`,
+// because that module already imports this one and importing it back would be a cycle.
+//
+// Still missing, each waiting on something outside this file:
+//
+//   `unwrap_or_default`    `T::default()` on a bounded type parameter is not resolved.
+//   `inspect`              no closure literal can return void (Vx#711).
+//   `iter`                 needs `core::iter`.
+//
+// `insert` and `get_or_insert` need nothing outside this file, but they are not written yet.
+//
+// A closure is called by hand -- `let p = f.func; p(f.env, v)` -- since there is no call
+// syntax for one yet.
+
+import core::marker;
+import core::panic;
+import core::ops;
+
+enum Option<T> {
+  Some(T),
+  None,
+}
+
+/// An option copies when what it may hold copies. It buys nothing
+/// yet: a generic enum is not treated as linear, so an `Option` survives a move whether or
+/// not this is written (Vx#715). It is here to be right when that is fixed.
+impl<T : Copy> Copy for Option<T> {}
+
+/// `Some` carries on and `None` stops, which is how `try_fold` reads an `Option`.
+impl<T> Try for Option<T> {
+  type Output = T;
+
+  /// Is there a value?
+  fn is_continue(self : &Option<T>) -> bool {
+    return self.is_some();
+  }
+
+  /// The value.
+  fn into_output(self : Option<T>) -> T {
+    return self.unwrap();
+  }
+
+  /// `Some(output)`.
+  fn from_output(output : T) -> Option<T> {
+    return Option<T>::Some(output);
+  }
+}
+
+impl<T> Option<T> {
+  /// Is there a value?
+  pub fn is_some(self : &Option<T>) -> Bool {
+    let mut ret = false;
+    match *self {
+      Option<T>::Some(_) => {
+        ret = true;
+      }
+      Option<T>::None() => {
+        ret = false;
+      }
+    }
+    return ret;
+  }
+
+  /// Is there no value?
+  pub fn is_none(self : &Option<T>) -> Bool {
+    let mut ret = true;
+    match *self {
+      Option<T>::Some(_) => {
+        ret = false;
+      }
+      Option<T>::None() => {
+        ret = true;
+      }
+    }
+    return ret;
+  }
+
+  /// The value, or a stop. Reach for `unwrap_or` where there is a sensible answer for
+  /// the absent case; this one ends the program.
+  pub fn unwrap(self : Option<T>, at : Caller) -> T {
+    match self {
+      Option<T>::Some(v) => {
+        return v;
+      }
+      Option<T>::None() => {
+        panic("unwrap called on None", at);
+      }
+    }
+  }
+
+  /// The value, or a stop with the message `msg`. `unwrap` with a message of the caller's.
+  pub fn expect(self : Option<T>, msg : *const i8, at : Caller) -> T {
+    match self {
+      Option<T>::Some(v) => {
+        return v;
+      }
+      Option<T>::None() => {
+        panic(msg, at);
+      }
+    }
+  }
+
+  /// The value, or the given one. `default` is evaluated by the caller either way, so
+  /// keep it cheap. An `unwrap_or_else` that takes a closure instead needs a type parameter
+  /// this cannot yet spell.
+  pub fn unwrap_or(self : Option<T>, default : T) -> T {
+    match self {
+      Option<T>::Some(v) => {
+        return v;
+      }
+      Option<T>::None() => {
+        return default;
+      }
+    }
+  }
+
+  /// This one if it holds a value, otherwise the other. Both sides are the same type,
+  /// which is why this fits while `and_then` does not.
+  pub fn or(self : Option<T>, other : Option<T>) -> Option<T> {
+    match self {
+      Option<T>::Some(v) => {
+        return Option<T>::Some(v);
+      }
+      Option<T>::None() => {
+        return other;
+      }
+    }
+  }
+
+  /// The other one if this holds a value, otherwise nothing.
+  pub fn and(self : Option<T>, other : Option<T>) -> Option<T> {
+    match self {
+      Option<T>::Some(v) => {
+        return other;
+      }
+      Option<T>::None() => {
+        return Option<T>::None();
+      }
+    }
+  }
+
+  /// Whichever one holds a value, and nothing when both do or neither does.
+  pub fn xor(self : Option<T>, other : Option<T>) -> Option<T> {
+    let left = self.is_some();
+    let right = other.is_some();
+    if left && right {
+      return Option<T>::None();
+    }
+    if left {
+      return self;
+    }
+    if right {
+      return other;
+    }
+    return Option<T>::None();
+  }
+
+  /// The value with `f` applied, if there is one.
+  pub fn map<U>(self : Option<T>, f : Closure1<T, U>) -> Option<U> {
+    match self {
+      Option<T>::Some(v) => {
+        let p = f.func;
+        return Option<U>::Some(p(f.env, v));
+      }
+      Option<T>::None() => {
+        return Option<U>::None();
+      }
+    }
+  }
+
+  /// `map` for an `f` that answers with an `Option` of its own, without the nesting.
+  pub fn and_then<U>(self : Option<T>, f : Closure1<T, Option<U>>) -> Option<U> {
+    match self {
+      Option<T>::Some(v) => {
+        let p = f.func;
+        return p(f.env, v);
+      }
+      Option<T>::None() => {
+        return Option<U>::None();
+      }
+    }
+  }
+
+  /// Both values as a pair when both are there, otherwise nothing.
+  pub fn zip<U>(self : Option<T>, other : Option<U>) -> Option<(T, U)> {
+    if self.is_some() && other.is_some() {
+      return Option<(T, U)>::Some((self.unwrap(), other.unwrap()));
+    }
+    return Option<(T, U)>::None();
+  }
+
+  /// The value if it is there and `p` accepts it, otherwise nothing.
+  pub fn filter(self : Option<T>, p : Closure1<T, bool>) -> Option<T> {
+    match self {
+      Option<T>::Some(v) => {
+        let f = p.func;
+        if f(p.env, v) {
+          return Option<T>::Some(v);
+        }
+        return Option<T>::None();
+      }
+      Option<T>::None() => {
+        return Option<T>::None();
+      }
+    }
+  }
+
+  /// `f` applied to the value, or the given answer when there is none. Both are the same
+  /// type, which is what separates this from `map`.
+  pub fn map_or<U>(self : Option<T>, default : U, f : Closure1<T, U>) -> U {
+    match self {
+      Option<T>::Some(v) => {
+        let p = f.func;
+        return p(f.env, v);
+      }
+      Option<T>::None() => {
+        return default;
+      }
+    }
+  }
+
+  /// The value, or the answer `f` gives. Unlike `unwrap_or`, nothing is computed when
+  /// there is a value.
+  pub fn unwrap_or_else(self : Option<T>, f : Closure0<T>) -> T {
+    match self {
+      Option<T>::Some(v) => {
+        return v;
+      }
+      Option<T>::None() => {
+        let p = f.func;
+        return p(f.env);
+      }
+    }
+  }
+
+  /// Is there a value, and does `p` accept it?
+  pub fn is_some_and(self : Option<T>, p : Closure1<T, bool>) -> bool {
+    match self {
+      Option<T>::Some(v) => {
+        let f = p.func;
+        return f(p.env, v);
+      }
+      Option<T>::None() => {
+        return false;
+      }
+    }
+  }
+
+  /// Is there no value, or does `p` accept the one there is? The mirror of `is_some_and`.
+  pub fn is_none_or(self : Option<T>, p : Closure1<T, bool>) -> bool {
+    match self {
+      Option<T>::Some(v) => {
+        let f = p.func;
+        return f(p.env, v);
+      }
+      Option<T>::None() => {
+        return true;
+      }
+    }
+  }
+
+  /// This one if it holds a value, otherwise what `f` gives. `or` is the form that
+  /// evaluates the other side either way.
+  pub fn or_else(self : Option<T>, f : Closure0<Option<T>>) -> Option<T> {
+    match self {
+      Option<T>::Some(v) => {
+        return Option<T>::Some(v);
+      }
+      Option<T>::None() => {
+        let p = f.func;
+        return p(f.env);
+      }
+    }
+  }
+
+  /// `f` applied to the value, or what `d` gives when there is none. `map_or` is the form
+  /// that takes the fallback as a value.
+  pub fn map_or_else<U>(self : Option<T>, d : Closure0<U>, f : Closure1<T, U>) -> U {
+    match self {
+      Option<T>::Some(v) => {
+        let p = f.func;
+        return p(f.env, v);
+      }
+      Option<T>::None() => {
+        let q = d.func;
+        return q(d.env);
+      }
+    }
+  }
+
+  /// A reference to the value, if there is one. The option keeps the value.
+  pub fn as_ref(self : &Option<T>) -> Option<&T> {
+    match self {
+      Option<T>::Some(v) => {
+        return Option<&T>::Some(v);
+      }
+      Option<T>::None() => {
+        return Option<&T>::None();
+      }
+    }
+  }
+
+  /// A reference that can change the value, if there is one. The option keeps the value.
+  pub fn as_mut(self : &mut Option<T>) -> Option<&mut T> {
+    match self {
+      Option<T>::Some(v) => {
+        return Option<&mut T>::Some(v);
+      }
+      Option<T>::None() => {
+        return Option<&mut T>::None();
+      }
+    }
+  }
+
+  /// The value, leaving nothing behind.
+  pub fn take(self : &mut Option<T>) -> Option<T> {
+    return unsafe {
+      Option<T>::swap_in(self as *mut Option<T>, Option<T>::None())
+    };
+  }
+
+  /// The value, leaving `v` behind.
+  pub fn replace(self : &mut Option<T>, v : T) -> Option<T> {
+    return unsafe {
+      Option<T>::swap_in(self as *mut Option<T>, Option<T>::Some(v))
+    };
+  }
+
+  /// The option at `p`, with `new` put in its place. Only an `unsafe fn` may move a value out
+  /// through a raw pointer, as `core::ptr::read` does. This file does not import `core::ptr`, so
+  /// that its names, such as `add`, stay out of every module that imports this one.
+  pub unsafe fn swap_in(p : *mut Option<T>, new : Option<T>) -> Option<T> {
+    let old = unsafe { *p };
+    unsafe { *p = new; }
+    return old;
+  }
+}
+
+impl<T> Option<Option<T>> {
+  /// One level of `Option` removed: `Some(Some(x))` is `Some(x)`, anything else is `None`.
+  pub fn flatten(self : Option<Option<T>>) -> Option<T> {
+    match self {
+      Option<Option<T>>::Some(inner) => {
+        return inner;
+      }
+      Option<Option<T>>::None() => {
+        return Option<T>::None();
+      }
+    }
+  }
+}
+
+impl<T, U> Option<(T, U)> {
+  /// A pair split in two: `Some((a, b))` gives `(Some(a), Some(b))`, and `None` gives two
+  /// `None`s. The reverse of `zip`.
+  pub fn unzip(self : Option<(T, U)>) -> (Option<T>, Option<U>) {
+    match self {
+      Option<(T, U)>::Some(pair) => {
+        return (Option<T>::Some(pair._0), Option<U>::Some(pair._1));
+      }
+      Option<(T, U)>::None() => {
+        return (Option<T>::None(), Option<U>::None());
+      }
+    }
+  }
+}

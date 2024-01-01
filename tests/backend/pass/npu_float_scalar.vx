@@ -1,0 +1,49 @@
+//===- npu_float_scalar.vx - Vx Compiler -------------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// REQUIRES: macos
+//
+// Executes an NPU kernel that captures by-value floats (the `2.0` and `1.0`
+// constants are hoisted into f32 kernel parameters). Before the libffi-based
+// dispatch this SIGSEGV'd: the runtime called the kernel C-interface through a
+// fixed void*-array signature, which cannot pass a float in a floating-point
+// register. See docs/lang/abi.md.
+// RUN: vxc %s --legacy-codegen --action emit-mlir 2>&1 | FileCheck %s
+// CHECK-DAG: func.func private @vx_print_str(
+// CHECK-DAG: func.func private @vx_print_f32(
+// CHECK-LABEL: func.func @main() -> i32
+// CHECK: call @run() : () -> i32
+// CHECK-LABEL: func.func @run() -> i32
+// CHECK: call @vx_print_str(%{{.*}}) : (!llvm.ptr) -> i32
+// CHECK: call @vx_print_f32(%{{.*}}) : (f32) -> i32
+
+fn run() -> i32 {
+  let mut a = unsafe { Tensor<f32, [4]>::uninit() };
+  let mut c = unsafe { Tensor<f32, [4], Memory::NPU_HBM>::uninit() };
+  for i in 0..4 {
+    a[i] = 1.0;
+  }
+  let a_npu = transfer(a, Memory::NPU_HBM);
+
+  spawn on(Topology::NPU[0]) {
+    for i in 0..4 {
+      c[i] = a_npu[i] * 2.0 + 1.0; // 1.0 * 2.0 + 1.0 = 3.0
+    }
+  }
+
+  let c_host = transfer(c, Memory::CPU_DRAM);
+  print!("c0=");
+  print!(c_host[0]);
+  return 0;
+}
+
+fn main() -> i32 {
+  run();
+  return 0;
+}
+
+// EXPECT: c0=3

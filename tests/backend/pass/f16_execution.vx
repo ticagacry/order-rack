@@ -1,0 +1,63 @@
+//===- f16_execution.vx - Vx Compiler ----------------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// #320 reported f16 as declare-and-admit only, unable to execute, and priced a
+// 2x memory-bandwidth penalty on serving in f32 instead. Measurement showed the
+// compute path already worked and only printing did not, so this pins the part
+// that was already true -- otherwise the claim rests on a probe someone ran
+// once rather than on anything the suite would notice regressing.
+//
+// Covered here: f16 scalar arithmetic, f16 tensor store and load, and an f16
+// matmul through the `@` operator (which lowers to `linalg.matmul`).
+//
+// Results come back as scalars through `as f32`, not as printed f16 tensors, so
+// the EXPECT line compares plain decimals a reader can check by hand: an f16
+// widens to f32 exactly, so the arithmetic is what is being pinned.
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s
+// CHECK-DAG: func.func private @vx_print_f32(
+// CHECK-DAG: func.func private @vx_print_str(
+// CHECK-LABEL: func.func @main() -> i32
+// CHECK: call @vx_print_f32(%{{.*}}) : (f32) -> i32
+// CHECK: call @vx_print_str(%{{.*}}) : (!llvm.ptr) -> i32
+// CHECK: call @vx_print_f32(%{{.*}}) : (f32) -> i32
+// CHECK: call @vx_print_str(%{{.*}}) : (!llvm.ptr) -> i32
+// CHECK: call @vx_print_f32(%{{.*}}) : (f32) -> i32
+fn main() -> i32 {
+  // Scalar arithmetic in f16.
+  let x : f16 = 1.5;
+  let y : f16 = 2.5;
+  let sum : f16 = x + y;
+  print(sum);
+  print!(" ");
+
+  // Store and load through an f16 tensor.
+  let mut t = unsafe { Tensor<f16, [2, 2]>::uninit() };
+  for i in 0..2 {
+    for j in 0..2 {
+      t[i][j] = 1.5;
+    }
+  }
+  let loaded : f32 = t[1][1] as f32;
+  print(loaded);
+  print!(" ");
+
+  // f16 matmul. Every entry of a 2x2 of 1.0 times a 2x2 of 3.0 is 6.0.
+  let mut a = unsafe { Tensor<f16, [2, 2]>::uninit() };
+  let mut b = unsafe { Tensor<f16, [2, 2]>::uninit() };
+  for i in 0..2 {
+    for j in 0..2 {
+      a[i][j] = 1.0;
+      b[i][j] = 3.0;
+    }
+  }
+  let c = a @b;
+  let prod : f32 = c[0][0] as f32;
+  print(prod);
+  return 0;
+}
+
+// EXPECT: 4 1.5 6

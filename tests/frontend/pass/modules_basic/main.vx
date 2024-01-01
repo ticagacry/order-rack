@@ -1,0 +1,20 @@
+//===- main.vx - Vx Compiler -------------------------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: vxc --package tests=tests %s --action emit-mlir 2>&1 | FileCheck %s # flat-codegen
+// The imported module's function is emitted into this module under its own name, and the
+// call here resolves to it -- which is the whole claim of importing a sibling file.
+// CHECK-LABEL: func.func @main() -> i32
+// CHECK: call @add(%{{.*}}, %{{.*}}) : (f32, f32) -> f32
+// CHECK-LABEL: func.func @add(%arg0: f32, %arg1: f32) -> f32
+// CHECK: arith.addf
+import tests::frontend::pass::modules_basic::math;
+
+fn main() -> i32 {
+  let result = add(1.0, 2.0);
+  return 0;
+}

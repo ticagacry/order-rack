@@ -1,0 +1,21 @@
+// RUN: not vxc %s 2>&1 | FileCheck %s
+// A lowering body is ordinary Vx and is checked like one (#353). This exact body errors
+// at top level; before the lowering checks existed it parsed clean inside a lowering -- the review on 0c791d17
+// reproduced that gap, and this test pins the closure.
+// CHECK: E3002
+// CHECK: Type mismatch on return
+Topology Dev {
+  memory: Memory::L2,
+  visible: [Memory::L2, Memory::SMEM],
+  transfer Memory::CPU_DRAM -> Memory::L2 : 10 GB/s,
+  transfer Memory::L2 -> Memory::SMEM
+}
+impl Transfer<Memory::L2, Memory::SMEM> for Topology::Dev {
+  fn bad(n: i32) -> i32 {
+    let s = "hello";
+    return s;
+  }
+}
+fn main() -> i32 {
+  return 0;
+}

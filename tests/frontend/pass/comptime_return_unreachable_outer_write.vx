@@ -1,0 +1,36 @@
+//===- comptime_return_unreachable_outer_write.vx - Vx Compiler -*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s
+// CHECK-LABEL: func.func @pick() -> i32
+// CHECK: [[VALUE:%.+]] = arith.constant 1 : i32
+// CHECK-NEXT: return [[VALUE]] : i32
+//
+// The write to `outside` comes after a `return` that always runs, so it never happens, and the
+// block does not write outside itself. The block is the value of a `return`, so the inner
+// `return 1i32` gives the block's value. A `return` anywhere else would leave the function,
+// which a block that runs while compiling cannot do (E3033).
+
+fn pick() -> i32 {
+  let mut outside : i32 = 0i32;
+  return comptime {
+    let selected = if true {
+      if true {
+        return 1i32;
+      };
+      outside = 5i32;
+      2i32
+    } else {
+      3i32
+    };
+    selected
+  };
+}
+
+fn main() -> i32 {
+  return pick();
+}

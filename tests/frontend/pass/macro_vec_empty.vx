@@ -1,0 +1,9 @@
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s # flat-codegen
+// CHECK-LABEL: func.func @main() -> i32
+// CHECK: call @"Vec::new$i32"() : () -> !llvm.struct<(ptr, i32, i32)>
+import std::vec;
+
+fn main() -> i32 {
+  let mut v : Vec<i32> = vec![];
+  return 0;
+}

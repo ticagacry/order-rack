@@ -1,0 +1,120 @@
+//===- npu_large_matmul_tiled.vx ---------------------------------*- Vx -*-===//
+// RUN: vxc %s --legacy-codegen --emit-mlir -O0 2>&1 | FileCheck %s
+// RUN: vxc %s --legacy-codegen --emit-mlir -X mlir=--pass-pipeline="builtin.module(convert-vx-to-standard)" 2>&1 | FileCheck %s --check-prefix=STD
+// RUN: vxc %s --legacy-codegen --emit-llvm 2>&1 | FileCheck %s --check-prefix=LLVM
+// REQUIRES: macos
+// FileCheck %s
+
+fn test_f32() -> i32 {
+  let mut a = unsafe { Tensor<f32, [64, 64]>::uninit() };
+  let mut b = unsafe { Tensor<f32, [64, 64]>::uninit() };
+  let mut c = unsafe { Tensor<f32, [64, 64], Memory::NPU_HBM>::uninit() };
+
+  for i in 0..64 {
+    for j in 0..64 {
+      a[i][j] = 2.0;
+      b[i][j] = 3.0;
+    }
+  }
+
+  let a_npu = transfer(a, Memory::NPU_HBM);
+  let b_npu = transfer(b, Memory::NPU_HBM);
+
+  spawn on(Topology::NPU[0]) {
+    for ii in 0..4 {
+      for jj in 0..4 {
+        for kk in 0..4 {
+          for i in 0..16 {
+            for j in 0..16 {
+              if kk == 0 {
+                c[ii * 16 + i][jj * 16 + j] = 0.0;
+              }
+              for k in 0..16 {
+                c[ii * 16 + i][jj * 16 + j] =
+                c[ii * 16 + i][jj * 16 + j] +
+                a_npu[ii * 16 + i][kk * 16 + k] *
+                b_npu[kk * 16 + k][jj * 16 + j];
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 64 * (2.0 * 3.0) = 384.0
+  let c_host = transfer(c, Memory::CPU_DRAM);
+  assert(c_host[0][0] == 384.0, "f32 large matmul 0,0 match");
+  assert(c_host[31][31] == 384.0, "f32 large matmul 31,31 match");
+  assert(c_host[63][63] == 384.0, "f32 large matmul 63,63 match");
+  return 0;
+}
+
+fn test_bf16() -> i32 {
+  let mut a = unsafe { Tensor<bf16, [64, 64]>::uninit() };
+  let mut b = unsafe { Tensor<bf16, [64, 64]>::uninit() };
+  let mut c = unsafe { Tensor<bf16, [64, 64], Memory::NPU_HBM>::uninit() };
+
+  for i in 0..64 {
+    for j in 0..64 {
+      a[i][j] = 2.0;
+      b[i][j] = 3.0;
+    }
+  }
+
+  let a_npu = transfer(a, Memory::NPU_HBM);
+  let b_npu = transfer(b, Memory::NPU_HBM);
+
+  spawn on(Topology::NPU[0]) {
+    for ii in 0..4 {
+      for jj in 0..4 {
+        for kk in 0..4 {
+          for i in 0..16 {
+            for j in 0..16 {
+              if kk == 0 {
+                c[ii * 16 + i][jj * 16 + j] = 0.0;
+              }
+              for k in 0..16 {
+                c[ii * 16 + i][jj * 16 + j] =
+                c[ii * 16 + i][jj * 16 + j] +
+                a_npu[ii * 16 + i][kk * 16 + k] *
+                b_npu[kk * 16 + k][jj * 16 + j];
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  let c_host = transfer(c, Memory::CPU_DRAM);
+  assert(c_host[0][0] == 384.0, "bf16 large matmul 0,0 match");
+  assert(c_host[31][31] == 384.0, "bf16 large matmul 31,31 match");
+  assert(c_host[63][63] == 384.0, "bf16 large matmul 63,63 match");
+  return 0;
+}
+
+fn main() -> i32 {
+  test_f32();
+  test_bf16();
+  return 0;
+}
+
+// NO_EXEC
+
+// Before the pass the extents are still i32 values that have to be cast to index; the buffer
+// is allocated from those casts.
+// CHECK-LABEL: func.func @test_f32() -> i32
+// CHECK: %[[N:.*]] = arith.index_cast %{{.*}} : i32 to index
+// CHECK: memref.alloc(%[[N:.*]], %[[M:.*]]) : memref<?x?xf32>
+
+// convert-vx-to-standard folds them, so the same allocation reads from index constants.
+// STD-LABEL: func.func @test_f32() -> i32
+// STD: %[[C:.*]] = arith.constant {{[0-9]+}} : index
+// STD: memref.alloc(%[[C:.*]], %[[D:.*]]) : memref<?x?xf32>
+
+// --emit-llvm stops at the LLVM dialect, where the same function is an llvm.func and the
+// buffers are raw allocations rather than memrefs.
+// LLVM: llvm.func {{(hidden )?}}@main() -> i32
+// LLVM-LABEL: llvm.func {{(hidden )?}}@test_f32() -> i32
+// LLVM: llvm.call @malloc

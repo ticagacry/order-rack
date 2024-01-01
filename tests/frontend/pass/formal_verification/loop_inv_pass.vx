@@ -1,0 +1,43 @@
+//===- loop_inv_pass.vx ---------------------------------===//
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s # flat-codegen
+
+fn test_loop_increment(N : i32) -> i32
+requires N == 0
+ensures return == 0 {
+  // The invariant must be true before the loop and after the loop body.
+  // Loop invariants may be written without parentheses.
+  for i in 0..10 invariant N == 0 {
+    let x = N;
+  }
+  return N;
+}
+
+fn test_loop_range(N : i32) -> i32
+requires N > 5 && N < 15 ensures return > 5
+{
+  for i in 0..5 invariant(N > 5) {
+    let dummy = N;
+  }
+  return N;
+}
+
+fn test_bare_loop_invariant(N : i32) -> i32
+requires N == 0
+ensures return == 0 {
+  loop invariant N == 0 {
+    break;
+  }
+  return N;
+}
+
+fn main() -> i32 {
+  return 0;
+}
+
+// CHECK-LABEL: func.func @main() -> i32
+// CHECK: %[[V0:.*]] = arith.constant 0 : i32
+// CHECK: return %[[V0]] : i32
+// CHECK-LABEL: func.func @test_loop_range(%arg0: i32) -> i32
+// CHECK: affine.for %{{.*}} = 0 to 5 {
+// CHECK-LABEL: func.func @test_loop_increment(%arg0: i32) -> i32
+// CHECK: affine.for %{{.*}} = 0 to 10 {

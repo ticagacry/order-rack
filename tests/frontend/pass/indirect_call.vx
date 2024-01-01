@@ -1,0 +1,36 @@
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s # flat-codegen
+// CHECK-LABEL: func.func @main() -> i32
+// CHECK: call @Closure_1_call(%{{.*}}) : (!llvm.ptr) -> !llvm.struct<()>
+// CHECK: call @Closure_2_call(%{{.*}}) : (!llvm.ptr) -> i32
+// CHECK: call @Closure_3_call(%{{.*}}, %{{.*}}) : (!llvm.ptr, i32) -> i32
+// CHECK: call @Closure_4_call(%{{.*}}, %{{.*}}) : (!llvm.ptr, i32) -> i32
+// CHECK-LABEL: func.func @Closure_4_call(%arg0: !llvm.ptr, %arg1: i32) -> i32
+// CHECK: %[[V0:.*]] = arith.constant 2 : i32
+// CHECK: %[[V1:.*]] = arith.muli %{{.*}}, %[[V0]] : i32
+// CHECK: return %[[V1]] : i32
+// CHECK-LABEL: func.func @Closure_3_call(%arg0: !llvm.ptr, %arg1: i32) -> i32
+// CHECK: %[[V0:.*]] = arith.constant 10 : i32
+// CHECK: %[[V1:.*]] = arith.addi %{{.*}}, %[[V0]] : i32
+// CHECK: return %[[V1]] : i32
+// CHECK-LABEL: func.func @Closure_2_call(%arg0: !llvm.ptr) -> i32
+// CHECK: %[[V0:.*]] = arith.constant 42 : i32
+// CHECK: return %[[V0]] : i32
+// CHECK-LABEL: func.func @Closure_1_call(%arg0: !llvm.ptr) -> !llvm.struct<()>
+// CHECK: %[[V0:.*]] = llvm.load %{{.*}} : !llvm.ptr -> !llvm.struct<()>
+// CHECK: return %[[V0]] : !llvm.struct<()>
+fn main() -> i32 {
+  let get_closure = || || 42;
+
+  // Calling the closure returned by another closure directly!
+  let a = (get_closure())();
+
+  let my_closure = | x : i32 | x + 10;
+
+  // Indirect call on variable holding closure
+  let b = my_closure(5);
+
+  // Immediate invocation
+  let c = (| y : i32 | y * 2)(3);
+
+  return a + b + c;
+}

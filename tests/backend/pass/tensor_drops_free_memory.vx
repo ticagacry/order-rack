@@ -1,0 +1,143 @@
+//===- tensor_drops_free_memory.vx - Vx Compiler ----------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// A tensor is freed where its owner drops it. A function owns the
+// tensors it takes by value and frees them; its caller does not.
+//
+// EXPECT: 2 2 2 8 2 1
+// The lines below without `--legacy-codegen` are about the default code generator; the
+// legacy code generator has RUN lines of its own further down.
+// RUN: vxc %s 2>&1 | FileCheck %s --check-prefix=OUT
+// OUT: 2 2 2 8 2 1
+//
+// RUN: vxc %s --action emit-llvm 2>&1 | FileCheck %s
+// `main` frees `a` and the tensor `ones(5)` makes, which nothing names. `b`, `f` and `g` are
+// freed by the functions they are given to. `f` and `g` come back in buffers `main` allocates,
+// on the heap because the functions they are given to free them.
+// CHECK-LABEL: llvm.func {{(hidden )?}}@main(
+// CHECK: llvm.call @first_two
+// CHECK: llvm.call @first_two
+// CHECK-NOT: llvm.call @malloc
+// CHECK: llvm.call @free
+// CHECK: %[[F:.*]] = llvm.call @malloc
+// CHECK: llvm.call @four(%[[F]],
+// CHECK: %[[G:.*]] = llvm.call @malloc
+// CHECK: llvm.call @passed(%[[G]], %[[G]], {{.*}}, %[[F]],
+// CHECK: llvm.call @sum_of_four(%[[G]],
+// CHECK: llvm.call @free
+// CHECK-NOT: llvm.call @free
+// CHECK-LABEL: llvm.func {{(hidden )?}}@total(
+// CHECK: llvm.call @free(%arg0)
+// CHECK-LABEL: llvm.func {{(hidden )?}}@sum_of_four(
+// CHECK: llvm.call @free(%arg0)
+// `passed` copies its parameter into its caller's buffer, then frees it.
+// CHECK-LABEL: llvm.func {{(hidden )?}}@passed(
+// CHECK: llvm.call @free(%arg5)
+// `ones` returns its tensor, so it frees nothing.
+// CHECK-LABEL: llvm.func {{(hidden )?}}@ones(
+// CHECK-NOT: llvm.call @free
+// `t` is freed only when it was not given to `total`: after a branch on `give`, a second
+// branch on the flag that records the move.
+// CHECK-LABEL: llvm.func {{(hidden )?}}@maybe_moved(
+// CHECK: llvm.cond_br %arg1
+// CHECK: llvm.cond_br
+// CHECK: llvm.call @free
+// `first_two` only borrows.
+// CHECK-LABEL: llvm.func {{(hidden )?}}@first_two(
+// CHECK-NOT: llvm.call @free
+//
+// The legacy code generator frees the same tensors. It writes the functions in source order,
+// and `four` builds `t` in a buffer of its own, copies it into the caller's and frees it. It
+// keeps `a`, which is `mut`, in a cell, and passes `&a` as the cell.
+// RUN: vxc --legacy-codegen %s 2>&1 | FileCheck %s --check-prefix=OUT
+// RUN: vxc --legacy-codegen %s --action emit-llvm 2>&1 | FileCheck %s --check-prefix=LEGACY
+// LEGACY-LABEL: llvm.func {{(hidden )?}}@main(
+// LEGACY: llvm.call @first_two
+// LEGACY: llvm.call @first_two
+// LEGACY-NOT: llvm.call @malloc
+// LEGACY: llvm.call @free
+// LEGACY: %[[F:.*]] = llvm.call @malloc
+// LEGACY: llvm.call @four(%[[F]],
+// LEGACY: %[[G:.*]] = llvm.call @malloc
+// LEGACY: llvm.call @passed(%[[G]], %[[G]], {{.*}}, %[[F]],
+// LEGACY: llvm.call @sum_of_four(%[[G]],
+// LEGACY: llvm.call @free
+// LEGACY-NOT: llvm.call @free
+// LEGACY-LABEL: llvm.func {{(hidden )?}}@total(
+// LEGACY: llvm.call @free(%arg0)
+// LEGACY-LABEL: llvm.func {{(hidden )?}}@sum_of_four(
+// LEGACY: llvm.call @free(%arg0)
+// LEGACY-LABEL: llvm.func {{(hidden )?}}@passed(
+// LEGACY: llvm.call @free(%arg5)
+// LEGACY-LABEL: llvm.func {{(hidden )?}}@ones(
+// LEGACY-NOT: llvm.call @free
+// LEGACY-LABEL: llvm.func {{(hidden )?}}@maybe_moved(
+// LEGACY: llvm.cond_br %arg1
+// LEGACY: llvm.cond_br
+// LEGACY: llvm.call @free
+// LEGACY-LABEL: llvm.func {{(hidden )?}}@four(
+// LEGACY: llvm.call @free
+// LEGACY-LABEL: llvm.func {{(hidden )?}}@first_two(
+// LEGACY-NOT: llvm.call @free
+
+fn total(v : Tensor<f32, [?]>) -> f32 {
+  return v[0] + v[1];
+}
+
+fn first_two(v : &Tensor<f32, [?]>) -> f32 {
+  return v[0] + v[1];
+}
+
+fn ones(n : i32) -> Tensor<f32, [?]> {
+  let mut t = Tensor<f32>([n]);
+  for i in 0..n {
+    t[i] = 1.0;
+  }
+  return t;
+}
+
+fn four() -> Tensor<f32, [2048]> {
+  let t = Tensor<f32, [2048]>::fill(4.0);
+  return t;
+}
+
+fn passed(t : Tensor<f32, [2048]>) -> Tensor<f32, [2048]> {
+  return t;
+}
+
+fn sum_of_four(t : Tensor<f32, [2048]>) -> f32 {
+  return t[0] + t[2047];
+}
+
+fn maybe_moved(n : i32, give : bool) -> f32 {
+  let t = ones(n);
+  let mut s = 0.0;
+  if give {
+    s = total(t);
+  }
+  return s;
+}
+
+fn main() -> i32 {
+  let mut a = ones(3);
+  a[2] = 1.0;
+  let b = ones(3);
+  print(first_two(&a));
+  print!(" ");
+  print(total(b));
+  print!(" ");
+  print(first_two(&ones(5)));
+  print!(" ");
+  let f = four();
+  let g = passed(f);
+  print(sum_of_four(g));
+  print!(" ");
+  print(maybe_moved(4, true) + maybe_moved(4, false));
+  print!(" ");
+  print(a[2]);
+  return 0;
+}

@@ -1,0 +1,106 @@
+//===- matmul_operand_reuse.vx - Vx Compiler ---------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// A borrowed tensor can be an operand of `@` more than once (#335).
+//
+// `a @b` moves its operands, as a linear type system says it should: the value
+// is used, and using it again is an error. What was missing was any way to say
+// "read this without taking it". `&a @ &b` did not typecheck, and the stdlib
+// `copy` is a copy-*into* rather than a duplication, so a tensor could be an
+// operand of `@` exactly once in a program and no spelling changed that.
+//
+// That is enough for a test, which multiplies once, and never enough for a
+// model, which reads every weight once per token. It is also why llama2.vx
+// writes its matmuls as hand-written loops over `*mut f32` -- and therefore why
+// none of its arithmetic is eligible for the GEMM routing in #325. The two
+// facts look unrelated and are not: the model is not written in tensors because
+// tensors could not express it.
+//
+// Borrowing rather than a non-consuming `@` keeps the discipline intact and
+// visible: the moving form still moves, and a read says so at the call site.
+// No copy is created, so none has to be elided later, and capacity admission
+// still sees one tensor rather than two.
+//
+// Both cases below matter. The first is reuse at all; the second is reuse
+// across two devices, which is what disaggregated inference is -- prefill and
+// decode read the same weights on different GPUs. That case additionally needs
+// `Topology::GPU` to carry a device index (#331).
+//
+// The expected numbers are the answer whichever backend computes them, as in
+// gpu_matmul_roles.vx: the host loop nest and cuBLAS have to agree.
+//
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s
+// CHECK-DAG: func.func private @vx_print_f32(
+// CHECK-DAG: func.func private @vx_print_str(
+// CHECK-LABEL: func.func @main() -> i32
+// CHECK: call @vx_print_f32(%{{.*}}) : (f32) -> i32
+// CHECK: call @vx_print_str(%{{.*}}) : (!llvm.ptr) -> i32
+// CHECK: call @vx_print_f32(%{{.*}}) : (f32) -> i32
+// CHECK: call @vx_print_str(%{{.*}}) : (!llvm.ptr) -> i32
+// CHECK: call @vx_print_f32(%{{.*}}) : (f32) -> i32
+// CHECK: call @vx_print_str(%{{.*}}) : (!llvm.ptr) -> i32
+// CHECK: call @vx_print_f32(%{{.*}}) : (f32) -> i32
+// CHECK: call @vx_print_str(%{{.*}}) : (!llvm.ptr) -> i32
+// CHECK: call @vx_print_f32(%{{.*}}) : (f32) -> i32
+// CHECK: call @vx_print_str(%{{.*}}) : (!llvm.ptr) -> i32
+//
+// The second kernel runs on `GPU[1]`. A machine with no GPU runs both kernels on the CPU, and
+// one with a single GPU stops at the second launch. So the runs hide the GPUs, and give the same
+// answer on every machine. `NO_EXEC` stops the test runner from running the file once more,
+// with the GPUs in view.
+//
+// NO_EXEC
+// RUN: env CUDA_VISIBLE_DEVICES= vxc %s 2>&1 | FileCheck %s --check-prefix=OUT
+// RUN: env CUDA_VISIBLE_DEVICES= vxc %s --legacy-codegen 2>&1 | FileCheck %s --check-prefix=OUT
+// OUT: 19 22 43 50 19 50 19 50
+
+fn main() -> i32 {
+  let mut a = unsafe { Tensor<f32, [2, 2]>::uninit() };
+  let mut b = unsafe { Tensor<f32, [2, 2]>::uninit() };
+  for i in 0..2 {
+    for j in 0..2 {
+      a[i][j] = (i * 2 + j + 1) as f32;
+      b[i][j] = (i * 2 + j + 5) as f32;
+    }
+  }
+
+  // Unplaced, twice over: [[1,2],[3,4]] @ [[5,6],[7,8]] = [[19,22],[43,50]].
+  let c = &a @ &b;
+  let e = &a @ &b;
+  print(c[0][0]);
+  print!(" ");
+  print(c[0][1]);
+  print!(" ");
+  print(e[1][0]);
+  print!(" ");
+  print(e[1][1]);
+  print!(" ");
+
+  // The same two tensors, copied to GPU memory and read by kernels placed on two different GPUs.
+  let ag = transfer(a, Memory::GPU_HBM);
+  let bg = transfer(b, Memory::GPU_HBM);
+  let mut pg = unsafe { Tensor<f32, [2, 2], Memory::GPU_HBM>::uninit() };
+  let mut qg = unsafe { Tensor<f32, [2, 2], Memory::GPU_HBM>::uninit() };
+  spawn on(Topology::GPU[0]) {
+    pg = &ag @ &bg;
+  }
+  spawn on(Topology::GPU[1]) {
+    qg = &ag @ &bg;
+  }
+  let p = transfer(pg, Memory::CPU_DRAM);
+  let q = transfer(qg, Memory::CPU_DRAM);
+
+  print(p[0][0]);
+  print!(" ");
+  print(p[1][1]);
+  print!(" ");
+  print(q[0][0]);
+  print!(" ");
+  print(q[1][1]);
+
+  return 0;
+}

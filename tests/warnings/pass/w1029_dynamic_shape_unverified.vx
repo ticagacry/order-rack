@@ -1,0 +1,42 @@
+//===- w1029_dynamic_shape_unverified.vx - Vx Compiler ----------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// A tensor with a *dynamic* (non-literal) shape placed into a memory space that declares a
+// `capacity` cannot be capacity-checked (E6009/E6010 need static byte sizes). Previously this
+// was skipped silently, so a user believed the placement was verified when it was not. Now it
+// warns (W1029) and still compiles. Make the shape static, or
+// bound it, to get the check back.
+//
+// A runtime dimension is a `?` in the type, per position, so the note can name the
+// dimension without reading an extent off a value that does not have one yet.
+//
+// WARN: W1029
+// WARN: not verified
+// WARN: dimension 0 is a run-time extent
+
+Memory HBM {
+  capacity: 32 GiB, bandwidth: 1200 GB/s
+}
+Memory VMEM {
+  within: Memory::HBM, capacity: 64 MiB, granule: 4 KiB, managed: explicit, scope: sm
+}
+Topology TensorCore {
+  memory: Memory::VMEM,
+  visible: [Memory::VMEM, Memory::HBM],
+  transfer Memory::CPU_DRAM -> Memory::HBM : 300,
+  transfer Memory::HBM -> Memory::VMEM : 50
+}
+
+fn kernel(n : i32) -> i32 {
+  let a = unsafe { Tensor<f32, [?, ?]>::uninit([n, n]) };          // dynamic: n is a runtime value
+  let va = transfer(a, Memory::VMEM);   // 64 MB space; the placement is unverifiable
+  return 0;
+}
+
+fn main() -> i32 {
+  return kernel(64);
+}

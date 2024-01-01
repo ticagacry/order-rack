@@ -1,0 +1,152 @@
+//===- cpu_fusion_overhead.vx ------------------------------*- Vx -*-===//
+// RUN: vxc %s --emit-mlir -O0 | FileCheck %s --check-prefix=MLIR # flat-codegen
+// RUN: vxc %s --emit-mlir -O3 | FileCheck %s --check-prefix=MLIR
+// RUN: vxc %s --emit-llvm -O3 | FileCheck %s --check-prefix=LLVM
+
+import std::io;
+import std::time;
+
+fn main() -> i32 {
+  let mut a = unsafe { Tensor<f32, [128, 128]>::uninit() };
+  let mut b = unsafe { Tensor<f32, [128, 128]>::uninit() };
+  let mut bias = unsafe { Tensor<f32, [128, 128]>::uninit() };
+  let mut out_unfused = unsafe { Tensor<f32, [128, 128]>::uninit() };
+  let mut out_fused = unsafe { Tensor<f32, [128, 128]>::uninit() };
+
+  for i in 0..128 {
+    for j in 0..128 {
+      let sum_idx = i + j;
+      if sum_idx == 0 {
+        a[i][j] = 1.0;
+        bias[i][j] = 0.0 - 150.0;
+      } else {
+        a[i][j] = 0.0 - 1.0;
+        bias[i][j] = 50.0;
+      }
+      b[i][j] = 1.0;
+      out_unfused[i][j] = 0.0;
+      out_fused[i][j] = 0.0;
+    }
+  }
+
+  let mut temp_matmul = unsafe { Tensor<f32, [128, 128]>::uninit() };
+  let mut temp_bias = unsafe { Tensor<f32, [128, 128]>::uninit() };
+
+  // Warmup Unfused
+  for i in 0..128 {
+    for j in 0..128 {
+      temp_matmul[i][j] = 0.0;
+      for k in 0..128 {
+        temp_matmul[i][j] += a[i][k] * b[k][j];
+      }
+    }
+  }
+  for i in 0..128 {
+    for j in 0..128 {
+      temp_bias[i][j] = temp_matmul[i][j] + bias[i][j];
+    }
+  }
+  for i in 0..128 {
+    for j in 0..128 {
+      let val = temp_bias[i][j];
+      if val > 0.0 {
+        out_unfused[i][j] = val;
+      } else {
+        out_unfused[i][j] = 0.0;
+      }
+    }
+  }
+
+  // Warmup Fused
+  for i in 0..128 {
+    for j in 0..128 {
+      let mut sum = 0.0;
+      for k in 0..128 {
+        sum += a[i][k] * b[k][j];
+      }
+      sum += bias[i][j];
+      if sum > 0.0 {
+        out_fused[i][j] = sum;
+      } else {
+        out_fused[i][j] = 0.0;
+      }
+    }
+  }
+
+  // Verification
+  for i in 0..128 {
+    for j in 0..128 {
+      assert(out_unfused[i][j] == out_fused[i][j],
+      "Mismatch between fused and unfused CPU results");
+    }
+  }
+
+  // Benchmark Unfused
+  let t1 = Instant::now();
+  for _iter in 0..10 {
+    for i in 0..128 {
+      for j in 0..128 {
+        temp_matmul[i][j] = 0.0;
+        for k in 0..128 {
+          temp_matmul[i][j] += a[i][k] * b[k][j];
+        }
+      }
+    }
+    for i in 0..128 {
+      for j in 0..128 {
+        temp_bias[i][j] = temp_matmul[i][j] + bias[i][j];
+      }
+    }
+    for i in 0..128 {
+      for j in 0..128 {
+        let val = temp_bias[i][j];
+        if val > 0.0 {
+          out_unfused[i][j] = val;
+        } else {
+          out_unfused[i][j] = 0.0;
+        }
+      }
+    }
+  }
+  let t2 = Instant::now();
+  let time_unfused = (t2 - t1).as_secs_f32();
+
+  // Benchmark Fused
+  let t3 = Instant::now();
+  for _iter in 0..10 {
+    for i in 0..128 {
+      for j in 0..128 {
+        let mut sum = 0.0;
+        for k in 0..128 {
+          sum += a[i][k] * b[k][j];
+        }
+        sum += bias[i][j];
+        if sum > 0.0 {
+          out_fused[i][j] = sum;
+        } else {
+          out_fused[i][j] = 0.0;
+        }
+      }
+    }
+  }
+  let t4 = Instant::now();
+  let time_fused = (t4 - t3).as_secs_f32();
+
+  print!(time_unfused);
+  print!(time_fused);
+
+  // We expect fused to be faster or equal, but let's just log it and not
+  // assert because caching effects could sometimes make them close, or O3
+  // might fuse both anyway.
+
+  return 0;
+}
+// NO_EXEC
+
+// MLIR-LABEL: func.func @main() -> i32 {
+
+// The 128x128 extents are constants, so the buffer is statically shaped at -O0 and at -O3.
+// MLIR: memref.alloc() : memref<128x128xf32>
+
+// --emit-llvm stops at the LLVM dialect, so main is still an llvm.func here.
+// LLVM-LABEL: llvm.func {{(hidden )?}}@main() -> i32 attributes {passthrough = {{\[\[}}"probe-stack", "inline-asm"{{\]\]}}} {

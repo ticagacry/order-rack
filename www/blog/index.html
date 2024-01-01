@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blog — Vx</title>
+<meta name="description" content="Notes on the design and construction of Vx, a heterogeneous-systems programming language.">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+
+<meta property="og:title" content="Vx — Blog">
+<meta property="og:description" content="Notes on the design and construction of Vx.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://vxlang.org/blog/">
+<meta property="og:image" content="https://vxlang.org/cards/blog.png">
+<meta property="og:image:alt" content="The Vx blog: notes on building a heterogeneous-systems language.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://vxlang.org/cards/blog.png">
+
+<link rel="alternate" type="application/atom+xml" title="Vx" href="/blog/feed.xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<header class="nav">
+  <a class="brand" href="/">
+    <span class="mark">Vx</span>
+  </a>
+  <nav>
+    <a href="/docs/getting-started.html">Install</a>
+    <a href="/docs/tour.html">Language tour</a>
+    <a href="/docs/">Docs</a>
+    <a href="/blog/">Blog</a>
+    <a href="https://github.com/vx-lang/Vx">GitHub</a>
+  </nav>
+</header>
+
+<main>
+
+<section class="post-list">
+  <h1>Blog</h1>
+  <p class="lede">Notes on building Vx — what the compiler does, what it refuses, and what it got
+  wrong along the way.</p>
+
+  <ul class="posts">
+    <li>
+      <a href="/blog/why-vx-is-easier-to-read-than-cpp-and-rust.html">Why Vx is easier to read than C++ and Rust</a>
+      <time datetime="2026-11-27">27 November 2026</time>
+      <p>Vx keeps the parts of C++ and Rust that read well, and leaves out the turbofish, async
+      functions, lifetime markers, inline assembly strings, <code>#[cfg]</code> and the C
+      preprocessor. Parallel code is a loop with <code>across blocks</code> and
+      <code>across lanes</code>, and <code>requires</code> and <code>ensures</code> say what a
+      function needs and gives. The same code in C++, Rust and Vx, and what each choice costs.</p>
+    </li>
+    <li>
+      <a href="/blog/how-main-got-its-parameters.html">How main got its parameters</a>
+      <time datetime="2026-11-25">25 November 2026</time>
+      <p>In Vx, <code>main</code> is where a program gets its rights to use the operating system.
+      It went from returning any type, to an <code>i32</code> exit code, to
+      <code>main(root : Root)</code>, and today to
+      <code>main(root : Root, args : Vec&lt;String&gt;)</code>. What each form meant for
+      programmers and for security, in Vx and eight other languages.</p>
+    </li>
+    <li>
+      <a href="/blog/let-vx-handle-lean-proofs-for-you.html">Let Vx handle Lean proofs for you</a>
+      <time datetime="2026-11-20">20 November 2026</time>
+      <p>A Lean proof has a theorem, which says what you want, and proof steps, which tell Lean why
+      it holds. In Vx you write only the first part, next to the code, and the compiler proves it
+      in the numbers that the program uses. The same two facts, in Lean and in Vx.</p>
+    </li>
+    <li>
+      <a href="/blog/handing-the-ptx-back-to-the-compiler.html">Handing the PTX back to the compiler</a>
+      <time datetime="2026-11-20">20 November 2026</time>
+      <p>glm-vx's GPU kernels had 99 pieces of hand-written PTX. We moved most of them to MLIR ops,
+      with a test that pins every instruction the old PTX had. 14 of 20 kernels got the same PTX.
+      In 6, the compiler saw the code around the old asm and wrote fewer PTX instructions, and
+      the top-k kernels got fewer popc instructions in their machine code. Four
+      places got worse: one needed a fix, and three keep their asm.</p>
+    </li>
+    <li>
+      <a href="/blog/an-escape-hatch-the-size-of-one-fact.html">An escape hatch the size of one fact</a>
+      <time datetime="2026-11-17">17 November 2026</time>
+      <p>No analysis can prove that a GPU kernel writing at rows from an index tensor is free of
+      races. Vx's <code>Distinct</code> type adds the one missing fact, that no two indices are
+      equal, and keeps every other check. What iteration domains can prove, and what C's
+      <code>restrict</code> cannot say.</p>
+    </li>
+    <li>
+      <a href="/blog/vx-meets-postgres.html">Vx meets Postgres</a>
+      <time datetime="2026-11-15">15 November 2026</time>
+      <p>VxVector is a PostgreSQL extension whose core is Vx. One SQL call trains the centroids
+      of a vector index on the CPU or an Apple GPU. The GPU is 24 to 28 times faster than the
+      single-threaded CPU kernel. What it does
+      today, and the prover bugs and language questions that building it beside the compiler found.</p>
+    </li>
+    <li>
+      <a href="/blog/plain-loops-at-the-speed-of-cuda.html">Plain loops at the speed of CUDA</a>
+      <time datetime="2026-11-13">13 November 2026</time>
+      <p>On an A100, a Vx <code>across</code> loop ran 12% faster than the same loop in CUDA, and
+      three of llm.c's kernels came within 5% of llm.c's own. What it took, and how we
+      measured.</p>
+    </li>
+    <li>
+      <a href="/blog/what-compiling-against-z3-taught-us-about-trusting-provers.html">What compiling against z3 taught us about trusting provers</a>
+      <time datetime="2026-11-13">13 November 2026</time>
+      <p>Vx asks the z3 solver to prove contracts while it compiles. A missing z3 that passed every
+      proof, a type error that z3 skipped in most queries, facts that proved false contracts, and
+      one function that asked z3 16,128 questions.</p>
+    </li>
+    <li>
+      <a href="/blog/the-promise-of-vx.html">The promise of Vx</a>
+      <time datetime="2026-11-09">9 November 2026</time>
+      <p>Your desktop has many cores, memory in banks and a GPU, and the apps you download use
+      little of it. Vx lets you write the app you need and use all of it. What works today, and
+      what is still a promise.</p>
+    </li>
+    <li>
+      <a href="/blog/checking-the-deadlock-watcher.html">Checking the deadlock watcher</a>
+      <time datetime="2026-11-03">3 November 2026</time>
+      <p>The Vx runtime stops a program when each task waits and nothing can wake one. A TLA+ model
+      of that watcher found a gap of three lines in the timer, where a busy machine could make the
+      watcher report a deadlock that did not exist.</p>
+    </li>
+    <li>
+      <a href="/blog/two-tensors-one-stack-slot.html">Stack coloring enabled by lifetime markers</a>
+      <time datetime="2026-11-02">2 November 2026</time>
+      <p>LLVM gives two local arrays one stack slot when lifetime markers show that they are not in
+      use at the same time. Clang and rustc end each lifetime at the end of a scope. Vx ends it after
+      the last use of a tensor, so the same function uses 4 KB of stack in Vx and 8 KB in C++ and
+      Rust.</p>
+    </li>
+    <li>
+      <a href="/blog/design-visibility-builds-and-versions-together.html">Design visibility, builds and versions together</a>
+      <time datetime="2026-10-27">27 October 2026</time>
+      <p>Visibility rules, the build system and the package manager all depend on the public
+      interface of a package. In C++, Rust and Swift they disagree, and programmers pay for it. In
+      Vx, one visibility keyword will answer three questions: who can call this, what rebuilds when
+      it changes, and which version bump the change needs.</p>
+    </li>
+    <li>
+      <a href="/blog/two-bugs-the-h100-did-not-show.html">Two bugs the H100 did not show</a>
+      <time datetime="2026-10-27">27 October 2026</time>
+      <p>Five litmus tests of Vx's memory model ran on an H100 for over a million rounds each, and
+      printed 0. So did the controls, so the runs showed nothing. Reading the PTX found two bugs: a
+      relaxed load that the GPU may move after a later store, and LLVM 22 dropping the order of
+      every read-modify-write, such as <code>fetch_add</code>, in a kernel.</p>
+    </li>
+    <li>
+      <a href="/blog/glm-on-an-a100.html">GLM on an A100, in Vx</a>
+      <time datetime="2026-10-20">20 October 2026</time>
+      <p>GLM-5's decoder, with its sparse attention and 256-expert layers, runs on an A100 through
+      28 GPU kernels written in Vx. On random weights it matches the official model to within 1e-5
+      up to 78 layers, generates the same 16 tokens, and runs INT4, FP8 and BF16 weights as stored.
+      The GPU also found a race that no CPU test could.</p>
+    </li>
+    <li>
+      <a href="/blog/optimizing-for-the-common-case.html">Optimizing for the common case, in language design</a>
+      <time datetime="2026-10-20">20 October 2026</time>
+      <p>The most common parallel loop starts one task per index. Go, C# and JavaScript first made
+      it a trap, and Rust needs <code>move</code>. In Vx, a task takes each variable the way it
+      uses it, with no <code>move</code> keyword, and a copy can never go stale.</p>
+    </li>
+    <li>
+      <a href="/blog/breaking-the-borrow-checker-on-purpose.html">Breaking the borrow checker on purpose</a>
+      <time datetime="2026-10-15">15 October 2026</time>
+      <p>We broke Vx's borrow checker 108 ways, one at a time, to see whether the tests would
+      notice. They caught 93. Of the 15 they missed, 11 were rules no test checked, and one led to
+      a program that read freed memory. Then 78 of Rust's borrow checker bug reports, run in Vx,
+      found 14 more holes.</p>
+    </li>
+    <li>
+      <a href="/blog/what-the-borrow-checker-let-through.html">What the borrow checker let through</a>
+      <time datetime="2026-10-14">14 October 2026</time>
+      <p>A review of Vx's borrow checker found eleven programs that compiled and should not have.
+      One printed a different number with optimization on, and one, sent by a reader, changed a
+      variable not declared <code>mut</code>. All are fixed. Rust's checker has open bugs of the
+      same two kinds, one of them reported this week.</p>
+    </li>
+    <li>
+      <a href="/blog/build-order-should-not-change-a-program.html">When the build order changes the program</a>
+      <time datetime="2026-10-09">9 October 2026</time>
+      <p>C++ generates a copy assignment or a template instance only in the files that use it,
+      and the linker keeps one copy. When the copies differ, the link order picks which one runs.
+      Swift and Haskell share the problem, Rust rules it out, and Vx is mostly there, with one
+      gap found while writing this.</p>
+    </li>
+    <li>
+      <a href="/blog/programming-a-gpu-fleet.html">Programming a GPU fleet as one program</a>
+      <time datetime="2026-10-08">8 October 2026</time>
+      <p>In Vx the machine is part of the program, so a serving plan that does not fit a GPU is
+      refused when it is compiled, and every move between GPUs and machines has a price before it
+      runs. With a 70B serving plan on an 8-GPU node, a 148-node fleet as a graph, and the gaps.</p>
+    </li>
+    <li>
+      <a href="/blog/cant-a-library-do-this.html">Can a library describe the memory hierarchy?</a>
+      <time datetime="2026-10-08">8 October 2026</time>
+      <p>A Rust library can put the memory space in a tensor's type, and the Rust compiler then
+      rejects a host read of GPU memory. It cannot add up how much memory a call path uses,
+      compute shapes on stable Rust, or check the code that runs on the device. Both versions,
+      side by side.</p>
+    </li>
+    <li>
+      <a href="/blog/void-is-a-value.html">Why void is a value in Vx</a>
+      <time datetime="2026-10-08">8 October 2026</time>
+      <p>In Vx, <code>void</code> is an ordinary type with exactly one value, as <code>()</code> is
+      in Rust and unlike <code>void</code> in C, so generic code needs no special case for it. A
+      bug treated that value as something that could be moved; the fix, and four gaps found while
+      writing this.</p>
+    </li>
+    <li>
+      <a href="/blog/how-vx-frees-memory.html">How Vx frees memory</a>
+      <time datetime="2026-10-07">7 October 2026</time>
+      <p>Vx frees memory in four ways, and the type checker decides almost all of it. A tensor is
+      freed right after its last use, a value with a <code>Drop</code> impl at the end of its
+      block as in Rust, and GPU memory through the plugin that allocated it. With the drop points
+      the compiler prints, and the gaps that are left.</p>
+    </li>
+    <li>
+      <a href="/blog/proving-tensor-indices.html">Proving tensor indices at compile time</a>
+      <time datetime="2026-10-05">5 October 2026</time>
+      <p>The Vx compiler hands index arithmetic to the z3 theorem prover. It proves that a KV-cache
+      offset and a copy of attention heads into shared memory stay inside their tensors, for every
+      input, and refuses a wrong stride. Also a proof that held while the program printed a
+      negative offset, and why.</p>
+    </li>
+    <li>
+      <a href="/blog/vx-fully-embraces-ml-ir-mlir.html">Vx fully embraces {ML, IR, MLIR}</a>
+      <time datetime="2026-10-03">3 October 2026</time>
+      <p>Tensor programs, Vx's own intermediate representation, and a Vx MLIR dialect, shown
+      stage by stage down to a PTX kernel with warp shuffles. Then <code>mlir!</code> blocks that
+      state what they write, so the race proof can check a GPU loop that calls them. Rewritten 24
+      October 2026.</p>
+    </li>
+    <li>
+      <a href="/blog/can-the-borrow-checker-be-auto-vectorized.html">Can the borrow checker algorithm be auto-vectorized? The answer is yes!</a>
+      <time datetime="2026-10-01">1 October 2026</time>
+      <p>Vx's borrow checker packs four lifetimes into one 64-bit word. Rewritten without early
+      exits, the check that one lifetime may stand in for another gives the same answers on every
+      input tried, and LLVM turns it into SIMD code with no branches. What it costs, and when the
+      old loop is still faster.</p>
+    </li>
+    <li>
+      <a href="/blog/what-comptime-can-do.html">What comptime can do in Vx</a>
+      <time datetime="2026-10-01">1 October 2026</time>
+      <p>A <code>comptime</code> block runs ordinary Vx code inside the compiler and puts the
+      answer into the program as a constant. A prime count, a lookup table, a register machine and
+      a sort checked on every build, a z3 proof that an index stays in bounds, and the errors the
+      compiler gives when a block cannot run.</p>
+    </li>
+    <li>
+      <a href="/blog/premature-de-optimization.html">Premature de-optimization is the root of all evil</a>
+      <time datetime="2026-09-28">28 September 2026</time>
+      <p>Popular languages hide where memory is, hide the machine's shape, and lower to a low-level
+      IR almost at once. Programs are slow before anyone writes them, and specialist tools win part
+      of the speed back. Vx keeps memory and topology in the program until code generation.</p>
+    </li>
+    <li>
+      <a href="/blog/many-short-tapes.html">Nonlinear Turing tape</a>
+      <time datetime="2026-09-23">23 September 2026</time>
+      <p>Mainstream languages assume one memory that never runs out: Turing's tape with a pointer
+      size on it. An H100 node has host DRAM, 80 GiB of HBM, 50 MiB of L2 and 132 copies of 228 KiB
+      of shared memory. Vx reads that list as a machine file and checks programs against it.</p>
+    </li>
+    <li>
+      <a href="/blog/two-allocators-one-type.html">float * of C/C++/Rust Fails to Distinguish Host DRAM from GPU HBM</a>
+      <time datetime="2026-09-23">23 September 2026</time>
+      <p><code>malloc</code> and <code>cudaMalloc</code> return different memory, and C, C++ and
+      Rust give both the same type. The libraries each built the missing type, and lose it again at
+      every raw pointer. In Vx the memory space is part of the type.</p>
+    </li>
+    <li>
+      <a href="/blog/asking-the-other-compiler.html">Reverse engineering trait implementation to fix the Vx's</a>
+      <time datetime="2026-09-22">22 September 2026</time>
+      <p>Two impls of one trait collided on one mangled name, and picking between them looked like a
+      language design decision. Compiling the same program in Rust showed that Rust makes no such
+      decision: it infers the argument's type, and defaults a bare integer literal to
+      <code>i32</code>.</p>
+    </li>
+    <li>
+      <a href="/blog/only-on-the-machine-that-built-it.html">The library that only worked on the machine that built it</a>
+      <time datetime="2026-09-22">22 September 2026</time>
+      <p>Vx 0.0.1 could not run hello-world on any machine except the one that built it. Both macOS
+      libraries recorded the release runner's own directory, and the smoke test passed throughout
+      because it ran on that runner. Three more bugs were hiding behind it.</p>
+    </li>
+    <li>
+      <a href="/blog/the-43-gigabytes-that-are-never-there.html">Vx can model peak memory pressure at compile time</a>
+      <time datetime="2026-09-21">21 September 2026</time>
+      <p>Add up every tensor a Llama-2-7B prefill puts on the GPU and you get 58.93 GiB, which does
+      not fit a 40 GiB A100. The tensors resident at the same time peak at 15.94 GiB. The compiler
+      computes the peak from the program's block structure, before the card is booked.</p>
+    </li>
+    <li>
+      <a href="/blog/tiles-without-a-tile-type.html">Tiles, without a tile type</a>
+      <time datetime="2026-09-21">21 September 2026</time>
+      <p>Can Vx be used for tile-based GPU programming, the way NVIDIA's cuTile is? A block loop,
+      a tensor in <code>Memory::SMEM</code> and two barriers already compile to PTX with shared
+      storage and <code>bar.sync</code>. The tile algebra does not exist.</p>
+    </li>
+    <li>
+      <a href="/blog/what-writing-core-taught-the-compiler.html">The compiler bugs we found by writing Vx's core library</a>
+      <time datetime="2026-09-21">21 September 2026</time>
+      <p>A week ago Vx had no core library. Now it has six modules of it, a random-number library,
+      and the compiler fixes that writing them forced &mdash; a method that dispatched
+      differently between runs among them. Every line is Vx, with no <code>extern</code> in it.</p>
+    </li>
+    <li>
+      <a href="/blog/the-numa-that-wasnt-there.html">The NUMA that wasn't there</a>
+      <time datetime="2026-09-12">12 September 2026</time>
+      <p>A CPU's NUMA domains are the same relation as two GPUs on a node, so the compiler
+      already knew how to price them. It predicted a remote access costs 2.26&times; a local
+      one and the hardware said 2.35&times; — after we threw away a day of measurements taken
+      on a machine that reports two nodes it does not have.</p>
+    </li>
+    <li>
+      <a href="/blog/what-a-pointer-forgets.html">What a pointer forgets</a>
+      <time datetime="2026-09-10">10 September 2026</time>
+      <p>A function stages a tensor to the GPU and returns it. In C++ the return type is
+      <code>float *</code> and the fact is gone at the boundary. In Vx it is part of the type.</p>
+    </li>
+    <li>
+      <a href="/blog/vx-0-0-1.html">Vx 0.0.1: placement in the type system</a>
+      <time datetime="2026-09-10">10 September 2026</time>
+      <p>The first release. What the compiler checks, what it runs on, and the parts that are
+      honestly not built yet.</p>
+    </li>
+  </ul>
+
+  <p class="small"><a href="/blog/feed.xml">Atom feed</a></p>
+</section>
+
+</main>
+
+<footer>
+  <p>Vx is Apache 2.0 with the LLVM exception. <a href="https://github.com/vx-lang/Vx">Source</a>. Questions and discussion: <a href="https://www.reddit.com/r/vxlang">r/vxlang</a>.</p>
+</footer>
+
+</body>
+</html>

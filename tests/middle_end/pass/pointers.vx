@@ -1,0 +1,30 @@
+//===- pointers.vx - Vx Compiler ---------------------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: vxc %s --action emit-mlir --legacy-codegen 2>&1 | FileCheck %s
+
+extern "C" {
+  fn malloc(size : i64)->*mut f32;
+}
+
+fn main() -> i32 {
+  unsafe {
+    let ptr : *mut f32 = malloc(1024);
+    ptr[0] = 5.1;
+    let val : f32 = ptr[0];
+  }
+  return 0;
+}
+
+// CHECK: func.func @main
+// CHECK: call @malloc
+// CHECK: arith.constant 5.1
+// CHECK: llvm.getelementptr
+// CHECK: llvm.store
+// CHECK: llvm.getelementptr
+// CHECK: llvm.load
+// CHECK: return

@@ -1,0 +1,71 @@
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s
+//
+// Each route is the chain of `vx.transfer` hops the memory algebra chose, by target id:
+// NPU_HBM 100, Local_SRAM 200, NIC_RAM 800, Remote_HBM 900, CPU_DRAM 0. The functions are
+// checked in the order the emitter writes them. The `comptime` placement assert in the
+// 3-D routing function is decided by the checker and leaves nothing behind.
+//
+// CHECK-LABEL: func.func @test_3d_parallelism_routing
+// CHECK: "vx.transfer"(%{{.*}}) <{target_topology = 100 : i32}>
+// CHECK-NOT: cf.assert
+// CHECK: "vx.transfer"(%{{.*}}) <{target_topology = 800 : i32}>
+// CHECK: "vx.transfer"(%{{.*}}) <{target_topology = 900 : i32}>
+// CHECK-LABEL: func.func @test_sram_to_cpu_multi_hop
+// CHECK: "vx.transfer"(%{{.*}}) <{target_topology = 100 : i32}>
+// CHECK: "vx.transfer"(%{{.*}}) <{target_topology = 200 : i32}>
+// CHECK: "vx.transfer"(%{{.*}}) <{target_topology = 100 : i32}>
+// CHECK: "vx.transfer"(%{{.*}}) <{target_topology = 0 : i32}>
+// CHECK-LABEL: func.func @test_cpu_to_sram_multi_hop
+// CHECK: "vx.transfer"(%{{.*}}) <{target_topology = 100 : i32}>
+// CHECK: "vx.transfer"(%{{.*}}) <{target_topology = 200 : i32}>
+
+// Verify that a complex multi-hop transfer across topologies completes successfully
+// and is expanded into the precise intermediate `vx.transfer` operations
+// dictated by the Dijkstra shortest-path memory algebra graph.
+
+fn test_cpu_to_sram_multi_hop() -> void {
+  // Tensor originates in CPUDRAM (default for CPU topology).
+  let cpu_tensor : Tensor<f32, [128]> = Tensor<f32, [128]>::new();
+
+  // Requesting transfer to Local_SRAM.
+  // There is no direct PCIe-to-SRAM link.
+  // The graph must route: CPUDRAM (cost: 0) -> NPUHBM (cost: 50) -> Local_SRAM (cost: 10). Total Cost: 60.
+  // This should synthetically expand into:
+  // transfer(transfer(cpu_tensor, Memory::NPU_HBM), Memory::Local_SRAM)
+  let sram_tensor = transfer(cpu_tensor, Memory::Local_SRAM);
+}
+
+// First hop: CPUDRAM -> NPU_HBM
+// Second hop: NPU_HBM -> Local_SRAM
+
+fn test_sram_to_cpu_multi_hop() -> void {
+  // Tensor originates in LocalSRAM.
+  let sram_tensor : Tensor<f32, [128]> = Tensor<f32, [128]>::new();
+  let sram_tensor_pinned: Pinned<Tensor<f32, [128]>, Topology::AccCore[0]> = transfer(sram_tensor, Memory::Local_SRAM);
+
+  // Transfer back to CPUDRAM.
+  // Route: Local_SRAM -> NPUHBM -> CPUDRAM.
+  let cpu_tensor2 = transfer(sram_tensor_pinned, Memory::CPU_DRAM);
+}
+
+// Pinned setup:
+// First hop: Local_SRAM -> NPU_HBM
+
+fn test_3d_parallelism_routing() -> void {
+  // Tensor originates in GPU HBM.
+  let cpu_tensor : Tensor<f32, [128]> = Tensor<f32, [128]>::new();
+  let gpu_tensor1 = transfer(cpu_tensor, Memory::NPU_HBM);
+  comptime {
+    assert(gpu_tensor1.topology() == Some(Topology::NPU[0]));
+  }
+  // Request transfer to Remote GPU.
+  // Instead of Host fallback (50 + 300 = 350),
+  // Route should be: NPU_HBM -> NIC (5) -> Remote GPU (20) = 25. Total 2 hops.
+  let remote_tensor = transfer(gpu_tensor1, Memory::Remote_HBM);
+}
+
+// Setup GPU:
+// Multi-hop starts here: GPU -> NIC -> Remote
+// First hop: NPU_HBM -> NIC_RAM
+// Second hop: NIC_RAM -> Remote_HBM
+

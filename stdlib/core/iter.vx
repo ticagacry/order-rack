@@ -1,0 +1,75 @@
+//===- iter.vx - Vx Standard Library ------------------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// The iterator library: `Range` and `range`. The `Iterator` trait is in `core::iter::traits`
+// and the adaptors its methods build are in `core::iter::adapters`; importing `core::iter`
+// brings both.
+//
+// A `for` loop consumes the iterator it drives, so an adaptor takes its inner iterator by
+// value and the chain is built before the loop.
+import core::clone;
+import core::iter::traits;
+import core::ops;
+import core::option;
+
+/// The numbers from `at` up to but not including `end`.
+/// A half-open span of `i64`, from `at` up to but not including `end`.
+struct Range {
+  at : i64,
+  end : i64,
+}
+
+impl Iterator for Range {
+  type Item = i64;
+
+  /// The next value in the span, or nothing once `end` is reached.
+  fn next(self : &mut Range) -> Option<i64> {
+    if self.at >= self.end {
+      return Option<i64>::None();
+    }
+    let v : i64 = self.at;
+    self.at = self.at + 1i64;
+    return Option<i64>::Some(v);
+  }
+}
+
+impl DoubleEndedIterator for Range {
+  /// The last value in the span not yet handed out from either end.
+  fn next_back(self : &mut Range) -> Option<i64> {
+    if self.at >= self.end {
+      return Option<i64>::None();
+    }
+    self.end = self.end - 1i64;
+    return Option<i64>::Some(self.end);
+  }
+}
+
+impl ExactSizeIterator for Range {
+  /// How many values are left in the span.
+  fn len(self : &Range) -> i64 {
+    if self.at >= self.end {
+      return 0i64;
+    }
+    return self.end - self.at;
+  }
+}
+
+impl Clone for Range {
+  /// A second span over the same values, which is what `cycle` restarts from.
+  fn clone(self : &Range) -> Range {
+    return Range {
+      at : self.at, end : self.end
+    };
+  }
+}
+
+/// The numbers `at .. end`.
+pub fn range(at : i64, end : i64) -> Range {
+  return Range {
+    at : at, end : end
+  };
+}

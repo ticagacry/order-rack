@@ -1,0 +1,12 @@
+// RUN: vxc %s --emit-mlir | FileCheck %s # flat-codegen
+
+import std::box;
+
+fn main() -> i32 {
+  let mut heap_val = Box<i32>::new (42);
+  return 0;
+}
+
+// CHECK: func.func @"Box::new
+// CHECK: call @alloc(
+// CHECK: vx.heap_alloc

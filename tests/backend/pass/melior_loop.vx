@@ -1,0 +1,27 @@
+//===- melior_loop.vx - Vx Compiler ------------------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: vxc %s --action emit-mlir 2>&1 | FileCheck %s # flat-codegen
+// The loop lowers to an affine loop. Its body holds an `if`, so the body is a region of
+// blocks: one that compares the loop variable, and one that stores to sum.
+// CHECK-LABEL: func.func @main() -> i32
+// CHECK: memref.store %{{.*}}, %[[SUM:[a-z0-9_]+]][] : memref<i32>
+// CHECK: affine.for %{{.*}} = 0 to 10 {
+// CHECK: scf.execute_region {
+// CHECK: arith.cmpi sgt
+// CHECK: cf.cond_br
+// CHECK: memref.store %{{.*}}, %[[SUM]][] : memref<i32>
+// CHECK: scf.yield
+fn main() -> i32 {
+  let mut sum = 0;
+  for i in 0..10 {
+    if i > 5 {
+      sum = sum + i;
+    }
+  }
+  return 0;
+}

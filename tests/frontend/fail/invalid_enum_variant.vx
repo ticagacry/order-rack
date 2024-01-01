@@ -1,0 +1,18 @@
+//===- invalid_enum_variant.vx - Vx Compiler ---------------------*- Vx -*-===//
+// CHECK: Enum PadMode does not have variant Unknown
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: not vxc %s 2>&1 | FileCheck %s
+enum PadMode {
+  Pad,
+  Trim
+}
+
+fn main() -> i32 {
+  let mode = PadMode::Unknown;
+  return 0;
+}

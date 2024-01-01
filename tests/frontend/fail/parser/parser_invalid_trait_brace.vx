@@ -1,0 +1,15 @@
+//===- parser_invalid_trait_brace.vx - Vx Compiler ---------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// RUN: not vxc %s 2>&1 | FileCheck %s
+
+// CHECK: Expected '{'
+// CHECK: fn dim(self: Tensor<f32, [?, ?]>) -> Tensor<i32, [?, ?]>;
+// CHECK: ^^~~~~
+trait MissingBraces
+fn dim(self: Tensor<f32, [?, ?]>) -> Tensor<i32, [?, ?]>;
+}

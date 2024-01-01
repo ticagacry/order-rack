@@ -1,0 +1,89 @@
+//===- gpu_address_spaces.vx - Vx Compiler ---------------------*- Vx -*-===//
+//
+// Part of the Vx Project, under the Apache License v2.0 with LLVM Exceptions.
+// See LICENSE for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// A declared memory space's `scope:` decides its target address space (#258).
+// Two declared spaces at different scopes must be *distinguishable* in the
+// memref type: before this, every declared space collapsed onto address space
+// 4 -- NVPTX constant (read-only) memory -- so an SMEM store would have lowered
+// into read-only memory and SMEM/L2 were the same type.
+//
+// Address spaces are consumed by the AST codegen path; the flat path does not
+// model them in types yet, so this pins the AST path explicitly.
+//
+// A placed parameter's `vx.placed` mark names the topology its drop frees it on,
+// the number a transfer into that memory carries: 383899283 for L2, 500 for the
+// GPU. On-chip memory, SMEM and AccCore's, is scratch nothing frees, so its mark
+// names none.
+//
+// RUN: vxc %s --action emit-mlir --legacy-codegen 2>&1 | FileCheck %s
+
+Memory SMEM {
+  within: Memory::GPU_HBM, capacity: 228 KiB, granule: 1 KiB, managed: explicit, scope: sm
+}
+Memory L2 {
+  within: Memory::GPU_HBM, capacity: 60 MiB, granule: 1 KiB, managed: explicit, scope: device
+}
+Topology SmemDev {
+  memory: Memory::SMEM,
+  visible: [Memory::SMEM]
+}
+Topology L2Dev {
+  memory: Memory::L2,
+  visible: [Memory::L2]
+}
+
+// `scope: sm` is shared memory: NVPTX 3, never the old reserved 2 or constant 4.
+fn f_smem(p : Tensor<f32, [4, 4], Topology::SmemDev>) -> i32 {
+  return 0;
+}
+
+// `scope: device` is global memory: NVPTX 1, distinct from the SM-scoped space.
+fn f_l2(p : Tensor<f32, [4, 4], Topology::L2Dev>) -> i32 {
+  return 0;
+}
+
+// Built-in device memory stays global.
+fn f_gpu(p : Tensor<f32, [4, 4], Topology::GPU>) -> i32 {
+  return 0;
+}
+
+// The built-in on-chip scratchpad is shared (3), not the reserved space it used to get.
+fn f_acc(p : Tensor<f32, [4, 4], Topology::AccCore[0]>) -> i32 {
+  return 0;
+}
+
+// The same three locations written as the space instead of the device (Vx#429). `Memory::SMEM`
+// and `Topology::SmemDev` name one place and reach the same address space.
+//
+// What this pins is the surface: a space is spellable in the placement slot and survives to
+// codegen. It does NOT pin the device the space resolves to -- `topology_address_space` reaches
+// the right memory decl through the like-named fallback whether or not the placement's device was
+// ever corrected, which was measured, not assumed. That correction is covered by
+// tests/integration_test/resolution_test.rs, where the two spellings are compared as types.
+fn f_smem_by_space(p : Tensor<f32, [4, 4], Memory::SMEM>) -> i32 {
+  return 0;
+}
+
+fn f_l2_by_space(p : Tensor<f32, [4, 4], Memory::L2>) -> i32 {
+  return 0;
+}
+
+fn f_gpu_by_space(p : Tensor<f32, [4, 4], Memory::GPU_HBM>) -> i32 {
+  return 0;
+}
+
+fn main() -> i32 {
+  return 0;
+}
+
+// CHECK-DAG: func.func @f_smem(%arg0: memref<4x4xf32, 3> {vx.placed})
+// CHECK-DAG: func.func @f_l2(%arg0: memref<4x4xf32, 1> {vx.placed = 383899283 : i32})
+// CHECK-DAG: func.func @f_gpu(%arg0: memref<4x4xf32, 1> {vx.placed = 500 : i32})
+// CHECK-DAG: func.func @f_acc(%arg0: memref<4x4xf32, 3> {vx.placed})
+// CHECK-DAG: func.func @f_smem_by_space(%arg0: memref<4x4xf32, 3> {vx.placed})
+// CHECK-DAG: func.func @f_l2_by_space(%arg0: memref<4x4xf32, 1> {vx.placed = 383899283 : i32})
+// CHECK-DAG: func.func @f_gpu_by_space(%arg0: memref<4x4xf32, 1> {vx.placed = 500 : i32})

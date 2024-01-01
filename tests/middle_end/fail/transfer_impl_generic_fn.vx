@@ -1,0 +1,19 @@
+// RUN: not vxc %s 2>&1 | FileCheck %s
+// A generic fn in a lowering is never instantiated (lowering fns are not callable), so its
+// body would escape type-checking forever -- reopening the gap #353 closed. Refused.
+// CHECK: E6015
+// CHECK: could never be instantiated
+Topology Dev {
+  memory: Memory::L2,
+  visible: [Memory::L2, Memory::SMEM],
+  transfer Memory::CPU_DRAM -> Memory::L2 : 10 GB/s,
+  transfer Memory::L2 -> Memory::SMEM
+}
+impl Transfer<Memory::L2, Memory::SMEM> for Topology::Dev {
+  fn stage<T>(x: T) -> T {
+    return x;
+  }
+}
+fn main() -> i32 {
+  return 0;
+}

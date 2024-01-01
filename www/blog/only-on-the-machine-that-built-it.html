@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The library that only worked on the machine that built it</title>
+  <meta name="author" content="Aditya Kumar">
+  <meta name="description"
+    content="Vx 0.0.1 shipped on 10 September and could not run hello-world on any machine except the one that built it. The release smoke test passed the whole time, because it ran on that machine.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+
+  <meta property="og:title" content="The library that only worked on the machine that built it">
+  <meta property="og:description"
+    content="Vx 0.0.1 could not run hello-world anywhere except the machine that built it. The smoke test passed the whole time, because it ran on that machine.">
+  <meta property="og:type" content="article">
+  <meta property="article:published_time" content="2026-09-22T09:00:00Z">
+  <meta property="og:url" content="https://vxlang.org/blog/only-on-the-machine-that-built-it.html">
+  <meta property="og:image" content="https://vxlang.org/cards/blog-only-on-the-machine-that-built-it.png">
+  <meta property="og:image:alt"
+    content="The library that only worked on the machine that built it: a dylib that recorded its build directory, and a smoke test that could not see it.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://vxlang.org/cards/blog-only-on-the-machine-that-built-it.png">
+
+  <link rel="alternate" type="application/atom+xml" title="Vx" href="/blog/feed.xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+
+<body>
+
+  <header class="nav">
+    <a class="brand" href="/">
+      <span class="mark">Vx</span>
+    </a>
+    <nav>
+      <a href="/docs/getting-started.html">Install</a>
+      <a href="/docs/tour.html">Language tour</a>
+      <a href="/docs/">Docs</a>
+      <a href="/blog/">Blog</a>
+      <a href="https://github.com/vx-lang/Vx">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+
+    <article class="post">
+
+      <h1>The library that only worked on the machine that built it</h1>
+      <p class="post-meta">Aditya Kumar &middot; 22 September 2026</p>
+
+      <blockquote class="tldr"><strong>TL;DR</strong>: Vx 0.0.1 shipped on 10 September and could only run programs
+        on the machine that built it. Both macOS dynamic libraries recorded the build runner's local directory as their
+        install path. Every program linked against them copied that path. Our CI smoke test passed because it ran on
+        that same build machine, leaving the broken release archive published for eleven days. Fixing this bug revealed
+        three additional packaging issues. Here is how each bug occurred, how we fixed it, and two commands to check
+        your own releases.</blockquote>
+
+      <p class="lede">The front page of this site offers one install command. Running it on a fresh machine produces an
+        immediate error:</p>
+
+      <pre class="diag"><code>$ curl -fsSL https://vxlang.org/install.sh | sh
+...
+==&gt; Verifying the install
+dyld[7851]: Library not loaded: /Users/runner/work/Vx/Vx/target/release/deps/libvx_std_core.dylib
+  Reason: tried: (no such file), ...
+error: the installed compiler could not run a hello-world program</code></pre>
+
+      <p>
+        That path points to a directory on a temporary GitHub Actions build runner. The runner deleted that directory
+        when the release job finished, making the library unavailable on any user's machine.
+      </p>
+
+      <h2 id="what-a-dylib-remembers"><a href="#what-a-dylib-remembers">What a dylib remembers</a></h2>
+
+      <p>
+        On macOS, dynamic shared libraries (dylib files in Mach-O format) record their expected install location in a
+        header field called <code>LC_ID_DYLIB</code>. When a compiler links an executable against a shared library, the
+        linker copies that path string into the executable. At program startup, the macOS dynamic linker
+        (<code>dyld</code>) reads the path from the executable to find and load the library.
+      </p>
+
+      <p>
+        When a build script does not specify an install name, the compiler defaults to the absolute path where the
+        library was compiled. Neither of our libraries configured an install name. Both binaries stored the temporary
+        build runner path:
+      </p>
+
+      <pre class="diag"><code>$ otool -D ~/.vx/toolchains/v0.0.1/lib/libvx_std_core.dylib
+/Users/runner/work/Vx/Vx/target/release/deps/libvx_std_core.dylib
+
+$ otool -D ~/.vx/toolchains/v0.0.1/lib/libvx_mlir_shims.dylib
+/Users/runner/work/Vx/Vx/target/release/build/vxc-7e805375eee9c913/out/libvx_mlir_shims.dylib</code></pre>
+
+      <p>
+        The published toolchains included paths from the build runner's local filesystem. Linux binaries (ELF format)
+        use similar mechanisms: <code>DT_SONAME</code> defines the library's identity, while <code>DT_RPATH</code> and
+        <code>DT_RUNPATH</code> specify runtime search directories. Both operating systems allow builds to produce this
+        packaging mistake if install paths are omitted.
+      </p>
+
+      <h2 id="why-every-check-was-green"><a href="#why-every-check-was-green">Why every check was green</a></h2>
+
+      <p>
+        The release smoke test passed because it ran on the same virtual machine that compiled the binaries. In CI, a
+        smoke test runs basic checks to verify an installation before publishing. Our release workflow unpacked the
+        release tarball and ran a test program on that runner.
+      </p>
+
+      <p>
+        On that build runner, the original build path <code>/Users/runner/work/Vx/Vx/target/release/deps</code> still
+        existed with the compiled library inside it. When <code>dyld</code> searched that path, it loaded the library
+        and the program ran successfully. The test proved that the artifact worked in its build environment, but gave no
+        guarantee of portability to other systems.
+      </p>
+
+      <p>
+        Verifying a release artifact requires testing portability as well as execution. Running an executable checks
+        only the current machine. Inspecting library metadata reveals where the binary expects dependencies to exist
+        when copied to a new system.
+      </p>
+
+      <h2 id="the-first-fix-broke-a-test-about-parallel-loops"><a href="#the-first-fix-broke-a-test-about-parallel-loops">The first fix broke a test about parallel loops</a></h2>
+
+      <p>
+        To fix library paths on macOS, each library must set an <code>@rpath</code> install name, and the compiler must
+        pass matching <code>-rpath</code> linker flags. The <code>@rpath</code> prefix instructs <code>dyld</code> to
+        search a list of runtime paths supplied by the application at launch. The Vx runtime and shims do not share a
+        single directory: in a source checkout, the runtime sits in <code>target/&lt;profile&gt;</code> and the MLIR
+        shims sit in Cargo's build script output directory (<code>OUT_DIR</code>).
+      </p>
+
+      <p>
+        Our initial fix gave both libraries an <code>@rpath</code> name, but added only one <code>-rpath</code> entry
+        for the runtime directory. Because the shims directory was missing from the search list, programs could not
+        resolve the shims library at runtime.
+      </p>
+
+      <p>
+        An existing test fixture, <code>host_workers_cover_the_loop_once.vx</code>, immediately failed during linking.
+        This fixture tests parallel loop execution by compiling and executing a binary. Because it links and runs a
+        program, it exercised dynamic library loading and caught the missing linker flag before release.
+      </p>
+
+      <h2 id="bug-2-early-testing-skipped-the-very-action-that-makes-vxc-so-powerful"><a href="#bug-2-early-testing-skipped-the-very-action-that-makes-vxc-so-powerful">Bug 2: early testing skipped the very `action` that makes vxc so powerful</a></h2>
+
+      <p>
+        Our smoke test tested only the <code>--run</code> flag, leaving the <code>--action emit-obj</code> compiler flag
+        unverified. This omission hid an existing bug: <code>emit-obj</code> had been broken on Linux for sometime.
+      </p>
+
+      <p>
+        The bug originated in string conversion between Rust and MLIR's C API. In Rust, a string slice
+        (<code>&amp;str</code>) consists of a pointer and a byte length, without a terminating NUL (<code>\0</code>)
+        byte. The C function <code>mlirExecutionEngineCreate</code> constructed an LLVM <code>StringRef</code> using
+        only the pointer, calling <code>strlen</code> and discarding the provided length. The function read past the end
+        of the string into adjacent heap bytes. Because the library path was corrupted, dynamic loading failed and the
+        compiler wrote no object file.
+      </p>
+
+      <p>
+        This bug survived testing on macOS, Linux on EC2, and Ubuntu 22.04 in Docker. All three environments executed
+        only <code>--run</code>. The <code>--run</code> flag passes the module to <code>mlir-translate</code> and links
+        through Clang, while <code>emit-obj</code> builds an MLIR execution engine in-process. Testing multiple
+        operating systems failed to detect the issue because every environment exercised the same code path.
+      </p>
+
+      <h2 id="bug-3-the-first-draft-of-release-missed-core"><a href="#bug-3-the-first-draft-of-release-missed-core">Bug 3: the first draft of release missed <code>core</code></a></h2>
+
+      <p>
+        The release packaging script used an outdated, manual list of standard library directories. After merging the
+        library path fixes, the v0.0.2 release build failed on both macOS and Linux:
+      </p>
+
+      <pre><code>Frontend failed to parse 'uses_std.vx':
+  Resolution error: Could not resolve import 'core::ops'</code></pre>
+
+      <p>
+        The packaging script explicitly copied only <code>std</code> and <code>graph</code>. When <code>core</code> was
+        added to the repository later, the script was not updated. The standard library module <code>std::vec</code>
+        imports <code>core::ops</code>. In a local git checkout, the compiler found <code>core</code> on disk. In the
+        release archive, <code>core</code> was missing, causing imports to fail.
+      </p>
+
+      <h2 id="bug-4-the-fix-for-bug-3-caught-by-its-own-assertion"><a href="#bug-4-the-fix-for-bug-3-caught-by-its-own-assertion">Bug 4: the fix for bug 3, caught by its own assertion</a></h2>
+
+      <p>
+        We updated the packaging script to copy every directory under <code>stdlib/</code> dynamically, and added an
+        assertion to verify that <code>std</code> and <code>core</code> were present before building the release
+        archive. That new assertion failed on its very first execution.
+      </p>
+
+      <p>
+        The shell pattern <code>stdlib/*/</code> passed directory names with trailing slashes to <code>cp</code>. On
+        Unix, <code>cp -R dir/ dest</code> copies the files inside <code>dir/</code> directly into <code>dest</code>,
+        leaving out the enclosing folder name. This flattened all files into <code>stdlib/</code>, leaving no
+        <code>std/</code> directory for imports.
+      </p>
+
+      <p>
+        Because the assertion checked for <code>stdlib/std</code> immediately after copying, the release failed before
+        creating a broken tarball. Adding assertions alongside packaging modifications catches script errors during the
+        build.
+      </p>
+
+      <h2 id="what-guards-the-release-now"><a href="#what-guards-the-release-now">What guards the release now</a></h2>
+
+      <p>Our release pipeline now includes four automated guards, each verified by reproducing the failure and
+        confirming the test caught it:</p>
+
+      <ul>
+        <li>A unit test verifying that compiled shared libraries specify relocatable <code>@rpath</code> install names.
+        </li>
+        <li>A release step that inspects all shipped Mach-O binaries and fails if any binary records a build-machine
+          path. Validated against the broken v0.0.1 archive, where it caught both libraries.</li>
+        <li>An <code>emit-obj</code> assertion in the smoke test that confirms the object file exists on disk.
+          Previously, the command could return an exit status of zero across three distinct failure modes.</li>
+        <li>A packaging script that automatically iterates through all subdirectories in <code>stdlib/</code>, backed by
+          an assertion that verifies <code>std</code> and <code>core</code> are present before archiving.</li>
+      </ul>
+
+      <h2 id="check-your-own-release"><a href="#check-your-own-release">Check your own release</a></h2>
+
+      <p>
+        Any software project compiling shared libraries in CI can accidentally package build-machine paths. You can
+        inspect your release archives using these commands:
+      </p>
+
+      <pre><code># macOS
+$ otool -D lib/*.dylib
+$ otool -L bin/*
+
+# Linux
+$ readelf -d lib/*.so | grep -E 'RPATH|RUNPATH|SONAME'</code></pre>
+
+      <p>
+        On macOS, <code>otool -D</code> prints the library install name, and <code>otool -L</code> lists linked
+        dependencies. On Linux, <code>readelf -d</code> displays dynamic section tags. If any command outputs a
+        build-runner path, the binary will fail on user machines. In Vx v0.0.2, the libraries report relocatable paths:
+      </p>
+
+      <pre><code>$ otool -D lib/libvx_std_core.dylib
+@rpath/libvx_std_core.dylib</code></pre>
+
+      <p class="verdict">
+        Running an artifact solely on the machine that built it tests only that specific environment. Our original smoke
+        test verified that the toolchain worked on the CI runner, while hiding that the binaries were broken on every
+        other computer.
+      </p>
+
+      <p>
+        Vx v0.0.2 is available with all four guards in place. You can install it on macOS (Apple Silicon) or Linux
+        (x86-64) by running:
+        <code>curl -fsSL https://vxlang.org/install.sh | sh</code>.
+        If the installer fails on your machine, please include the terminal output when opening an
+        <a href="https://github.com/vx-lang/Vx/issues">issue on GitHub</a>.
+      </p>
+
+    </article>
+
+  </main>
+
+  <footer>
+    <p>Vx is Apache 2.0 with the LLVM exception. <a href="https://github.com/vx-lang/Vx">Source</a>. Questions and
+      discussion: <a href="https://www.reddit.com/r/vxlang">r/vxlang</a>.</p>
+  </footer>
+
+<script src="/blog/copy-code.js" defer></script>
+</body>
+
+</html>
